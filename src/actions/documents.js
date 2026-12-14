@@ -138,6 +138,26 @@ function readMeta(get) {
 }
 
 /**
+ * Scopes whose files carry no clinical meaning: profile pictures, hospital
+ * photos, notice images. When one is replaced or removed, its bytes are
+ * deleted from R2 straight away -- keeping them would only eat the free tier.
+ * Medical records (prescription, medical_report) are never purged here: they
+ * are soft-deleted and kept, so the record stays auditable.
+ */
+const DISPOSABLE_SCOPES = ['avatar', 'hospital_media', 'notice_media']
+
+/** Delete these documents' bytes from R2, then their rows. Best effort. */
+async function purgeDocuments(adminClient, docs) {
+  const rows = (docs || []).filter((d) => d?.id && DISPOSABLE_SCOPES.includes(d.scope))
+  if (!rows.length) return
+  await Promise.all(
+    rows.map((d) => deleteObject(d.storage_key).catch((e) => console.error('R2 delete failed:', d.storage_key, e)))
+  )
+  const { error } = await adminClient.from('documents').delete().in('id', rows.map((d) => d.id))
+  if (error) console.error('Could not remove purged document rows:', error)
+}
+
+/**
  * Write the metadata row for an object that is already in the bucket, then
  * apply the side effects some scopes have (the profile's avatar, the hospital's
  * logo). Shared by the server-action upload and the direct-to-R2 upload so both
@@ -190,13 +210,14 @@ async function recordUpload(actor, { scope, key, fileName, mimeType, sizeBytes, 
   // changes with every upload so browsers don't keep showing the old photo.
   let avatarUrl = null
   if (scope === 'avatar') {
-    await adminClient
+    // Every older avatar -- including ones soft-deleted before purging existed.
+    const { data: old } = await adminClient
       .from('documents')
-      .update({ deleted_at: now })
+      .select('id, scope, storage_key')
       .eq('scope', 'avatar')
       .eq('profile_id', profileId)
       .neq('id', doc.id)
-      .is('deleted_at', null)
+    await purgeDocuments(adminClient, old)
 
     avatarUrl = `/api/avatar/${profileId}?v=${doc.id}`
     const { error: profileError } = await adminClient
@@ -210,14 +231,14 @@ async function recordUpload(actor, { scope, key, fileName, mimeType, sizeBytes, 
   // it gets the same treatment: a stable same-origin URL on hospitals.logo_url.
   let logoUrl = null
   if (scope === 'hospital_media' && meta.documentType === 'logo') {
-    await adminClient
+    const { data: old } = await adminClient
       .from('documents')
-      .update({ deleted_at: now })
+      .select('id, scope, storage_key')
       .eq('scope', 'hospital_media')
       .eq('document_type', 'logo')
       .eq('hospital_id', hospitalId)
       .neq('id', doc.id)
-      .is('deleted_at', null)
+    await purgeDocuments(adminClient, old)
 
     logoUrl = `/api/hospital-logo/${encodeURIComponent(hospitalId)}?v=${doc.id}`
     const { error: hospitalError } = await adminClient
@@ -431,8 +452,12 @@ export async function getHospitalMedia(hospitalId) {
 }
 
 /**
- * Soft-delete. A medical record must stay auditable, so the row survives with
- * `deleted_at` set and the bytes stay in the bucket.
+ * Delete a file.
+ *
+ * Photos (avatar, hospital gallery/logo, notice images) are removed for good,
+ * bytes and row, to keep the bucket small. A medical record is soft-deleted:
+ * the row survives with `deleted_at` set and the bytes stay, so it remains
+ * auditable.
  */
 export async function deleteDocument(documentId) {
   const actor = await getActor()
@@ -441,7 +466,7 @@ export async function deleteDocument(documentId) {
 
   const { data: doc } = await adminClient
     .from('documents')
-    .select('id, scope, hospital_id, patient_id, profile_id, uploaded_by')
+    .select('id, scope, storage_key, document_type, hospital_id, patient_id, profile_id, uploaded_by')
     .eq('id', documentId)
     .is('deleted_at', null)
     .maybeSingle()
@@ -465,14 +490,25 @@ export async function deleteDocument(documentId) {
     return { success: false, error: 'You do not have permission to delete this file.' }
   }
 
-  const { error } = await adminClient
-    .from('documents')
-    .update({ deleted_at: new Date().toISOString() })
-    .eq('id', documentId)
+  if (DISPOSABLE_SCOPES.includes(doc.scope)) {
+    await purgeDocuments(adminClient, [doc])
+    // Removing the logo must not leave hospitals.logo_url pointing at nothing.
+    if (doc.scope === 'hospital_media' && doc.document_type === 'logo') {
+      await adminClient.from('hospitals').update({ logo_url: null }).eq('registration_no', doc.hospital_id)
+    }
+    if (doc.scope === 'avatar') {
+      await adminClient.from('profiles').update({ avatar_url: null }).eq('id', doc.profile_id)
+    }
+  } else {
+    const { error } = await adminClient
+      .from('documents')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', documentId)
 
-  if (error) {
-    console.error('deleteDocument failed:', error)
-    return { success: false, error: 'Could not delete that file.' }
+    if (error) {
+      console.error('deleteDocument failed:', error)
+      return { success: false, error: 'Could not delete that file.' }
+    }
   }
 
   revalidatePath('/dashboard')

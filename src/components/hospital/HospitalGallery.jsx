@@ -7,7 +7,8 @@ import { getHospitalMedia, deleteDocument } from '@/actions/documents'
 import { uploadFile, IMAGE_ACCEPT } from '@/lib/uploads/client'
 import { cn } from '@/lib/utils'
 
-const MAX_PHOTOS = 30
+// Kept modest: storage is the R2 free tier (10 GB) shared by every hospital.
+const MAX_PHOTOS = 15
 
 /**
  * A hospital's photo gallery (building, wards, equipment...).
@@ -59,7 +60,8 @@ export function HospitalGallery({ hospitalId, canEdit = false, compact = false, 
         scope: 'hospital_media',
         hospitalId,
         documentType: 'gallery',
-        resize: { maxSide: 1600 },
+        // Shown at most ~1400px wide (full-screen viewer); WebP ~150-300 KB.
+        resize: { maxSide: 1400, quality: 0.8, type: 'image/webp' },
       })
       if (!res.success) {
         failed++

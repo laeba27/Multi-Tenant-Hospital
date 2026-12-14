@@ -172,8 +172,9 @@ export default function ProfilePage() {
         hospitalId: profile?.hospital_id || '',
         documentType: 'logo',
         title: 'Hospital logo',
-        // PNG keeps a transparent background, which matters on a printed header.
-        resize: { maxSide: 600, type: 'image/png' },
+        // Printed ~72px wide (144px at the PDF's 2x scale); 400px is ample.
+        // WebP keeps a transparent background and is a fraction of a PNG.
+        resize: { maxSide: 400, quality: 0.9, type: 'image/webp' },
       })
       if (!res.success) {
         toast.error(res.error || 'Could not upload the logo')

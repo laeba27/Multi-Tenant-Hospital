@@ -217,7 +217,7 @@ function AddReportForm({ isPatient, targets, onCancel, onDone }) {
           title: (title.trim() || typeLabel(type)) + (files.length > 1 ? ` (${i + 1}/${files.length})` : ''),
           description: description.trim() || undefined,
           documentType: type,
-          resize: { maxSide: 2400, quality: 0.88 },
+          resize: { maxSide: 2000, quality: 0.82, type: 'image/webp' },
         })
         if (!res.success) {
           toast.error(`${file.name}: ${res.error}`)

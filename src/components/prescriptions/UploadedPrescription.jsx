@@ -202,8 +202,9 @@ export function UploadPrescriptionPanel({
           appointmentId,
           title: 'Prescription',
           documentType: 'prescription',
-          // Handwriting needs more pixels than a photo of a building.
-          resize: { maxSide: 2400, quality: 0.88 },
+          // Handwriting needs more pixels than a gallery photo: 2000px keeps a
+          // full page legible at ~200-400 KB as WebP.
+          resize: { maxSide: 2000, quality: 0.82, type: 'image/webp' },
         })
         if (!res.success) {
           toast.error(`${file.name}: ${res.error}`)

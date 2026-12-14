@@ -51,7 +51,7 @@ function toBlob(canvas, type, quality) {
  * `square: true` centre-crops to a square first (avatars).
  * Returns a new File, or the original if it is already small enough.
  */
-export async function resizeImage(file, { maxSide = 2000, square = false, quality = 0.85, type = 'image/jpeg' } = {}) {
+export async function resizeImage(file, { maxSide = 2000, square = false, quality = 0.82, type = 'image/webp' } = {}) {
   if (!IMAGE_TYPES.includes(file.type)) return file
   const source = await decode(file)
 
@@ -63,8 +63,9 @@ export async function resizeImage(file, { maxSide = 2000, square = false, qualit
   const ow = Math.round(sw * scale)
   const oh = Math.round(sh * scale)
 
-  // Already small and not being cropped: keep the original bytes.
-  if (!square && scale === 1 && file.size < 1024 * 1024) {
+  // Already tiny and not being cropped or scaled: re-encoding wouldn't save
+  // anything worth the quality loss.
+  if (!square && scale === 1 && file.size < 200 * 1024) {
     source.close?.()
     return file
   }
