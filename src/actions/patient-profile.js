@@ -99,6 +99,7 @@ export async function getMyPatientProfile() {
       success: true,
       profile: {
         name: profile.name || '',
+        avatar_url: profile.avatar_url || '',
         email: isPlaceholderEmail(email) ? '' : email,
         emailVerified: Boolean(profile.email_verified) && !isPlaceholderEmail(email),
         mobile: profile.mobile || '',

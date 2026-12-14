@@ -5,6 +5,7 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
@@ -19,10 +20,12 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
  * ownership. Leaking an object key is therefore harmless on its own.
  */
 
-const ACCOUNT_ID = process.env.R2_ACCOUNT_ID
-const ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID
-const SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY
-const BUCKET = process.env.R2_BUCKET_NAME
+// Trimmed: a key pasted into a hosting dashboard with a stray space or newline
+// fails every request with an opaque SignatureDoesNotMatch.
+const ACCOUNT_ID = process.env.R2_ACCOUNT_ID?.trim()
+const ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID?.trim()
+const SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY?.trim()
+const BUCKET = process.env.R2_BUCKET_NAME?.trim()
 
 // Only set this if you attach a public custom domain / r2.dev URL to the bucket
 // for the genuinely public assets (hospital gallery, notice images). Medical
@@ -178,6 +181,41 @@ export async function getSignedDownloadUrl(key, { expiresIn = 300, fileName } = 
 export function getPublicUrl(key) {
   if (!PUBLIC_BASE_URL) return null
   return `${PUBLIC_BASE_URL.replace(/\/$/, '')}/${key}`
+}
+
+/**
+ * A short-lived URL the BROWSER can PUT a file to directly, bypassing our
+ * server. Used for files too big to pass through a server action (Vercel
+ * rejects request bodies over 4.5 MB). R2 does NOT enforce the Content-Type
+ * signed here (verified), so finishDirectUpload re-checks the stored object's
+ * type and size and deletes it if either is wrong.
+ *
+ * Needs a CORS rule on the bucket allowing PUT from the app's origin.
+ */
+export async function getSignedUploadUrl(key, { mimeType, expiresIn = 600 }) {
+  const command = new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: mimeType })
+  return getSignedUrl(client(), command, { expiresIn })
+}
+
+/** Size and type of an object as R2 actually stored it, or null if missing. */
+export async function headObject(key) {
+  try {
+    const res = await client().send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }))
+    return { sizeBytes: res.ContentLength, mimeType: res.ContentType }
+  } catch (error) {
+    if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound') return null
+    throw error
+  }
+}
+
+/** The object's bytes as a web stream, for serving same-origin through a route. */
+export async function getObjectStream(key) {
+  const res = await client().send(new GetObjectCommand({ Bucket: BUCKET, Key: key }))
+  return {
+    body: res.Body.transformToWebStream(),
+    mimeType: res.ContentType,
+    sizeBytes: res.ContentLength,
+  }
 }
 
 export async function deleteObject(key) {

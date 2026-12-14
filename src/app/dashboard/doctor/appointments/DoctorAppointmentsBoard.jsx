@@ -210,6 +210,23 @@ function AppointmentRow({ appointment, onReschedule, onDelete, onViewProfile }) 
           <span className={cn('h-1.5 w-1.5 rounded-full', hasRx ? 'bg-current' : 'bg-slate-400')} />
           {rxMeta.label}
         </span>
+        {hasRx && appointment.prescription_source && (
+          <span
+            className={cn(
+              'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide border',
+              appointment.prescription_source === 'upload'
+                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                : 'bg-slate-50 text-slate-600 border-slate-200'
+            )}
+            title={
+              appointment.prescription_source === 'upload'
+                ? 'The doctor uploaded a photo or scan of the prescription'
+                : 'Written in the prescription form'
+            }
+          >
+            {appointment.prescription_source === 'upload' ? 'Uploaded' : 'Written'}
+          </span>
+        )}
       </div>
 
       {/* Actions */}

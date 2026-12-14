@@ -6,7 +6,9 @@ import { Building2, User, Edit2, Save, X, Upload, AlertCircle, Loader } from 'lu
 import { useUserDetails } from '@/hooks/use-user-details'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
-import { uploadDocument, getDocumentUrl } from '@/actions/documents'
+import { uploadFile, IMAGE_ACCEPT } from '@/lib/uploads/client'
+import { HospitalGallery } from '@/components/hospital/HospitalGallery'
+import { uploadAvatar, AVATAR_ACCEPT } from '@/lib/images/upload-avatar'
 import { readJsonResponse } from '@/lib/utils/safe-json'
 import {
   Section,
@@ -125,6 +127,7 @@ export default function ProfilePage() {
 
   const handleAvatarUpload = async (e) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
 
     // Show the picked image straight away; the upload is the slow part and the
@@ -134,22 +137,16 @@ export default function ProfilePage() {
     setUploadingAvatar(true)
 
     try {
-      const form = new FormData()
-      form.append('file', file)
-      form.append('scope', 'avatar')
-
-      const res = await uploadDocument(form)
+      // Resized in the browser, uploaded to R2, and saved on the profile in one
+      // step -- the photo does not wait for the form's Save button.
+      const res = await uploadAvatar(file)
       if (!res.success) {
-        toast.error(res.error || 'Could not upload that image')
+        toast.error(res.error)
         setAvatarPreview(profileData.avatar_url || null)
         return
       }
-
-      const urlRes = await getDocumentUrl(res.document.id)
-      if (urlRes.success) {
-        setProfileData((prev) => ({ ...prev, avatar_url: urlRes.url }))
-        setAvatarPreview(urlRes.url)
-      }
+      setProfileData((prev) => ({ ...prev, avatar_url: res.url }))
+      setAvatarPreview(res.url)
       toast.success('Profile picture updated')
     } catch (error) {
       console.error(error)
@@ -158,41 +155,37 @@ export default function ProfilePage() {
     } finally {
       setUploadingAvatar(false)
       URL.revokeObjectURL(localPreview)
-      e.target.value = ''
     }
   }
 
-  // Goes to Cloudflare R2, like every other upload. Supabase Storage counts
-  // against the free tier's disk quota; R2 does not.
+  // The logo is saved the moment it uploads: the server points
+  // hospitals.logo_url at a stable route, and it is printed on prescriptions.
   const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
 
     setUploadingLogo(true)
     try {
-      const form = new FormData()
-      form.append('file', file)
-      form.append('scope', 'hospital_media')
-      form.append('hospitalId', profile?.hospital_id || '')
-      form.append('title', 'Hospital logo')
-
-      const res = await uploadDocument(form)
+      const res = await uploadFile(file, {
+        scope: 'hospital_media',
+        hospitalId: profile?.hospital_id || '',
+        documentType: 'logo',
+        title: 'Hospital logo',
+        // PNG keeps a transparent background, which matters on a printed header.
+        resize: { maxSide: 600, type: 'image/png' },
+      })
       if (!res.success) {
         toast.error(res.error || 'Could not upload the logo')
         return
       }
-
-      const urlRes = await getDocumentUrl(res.document.id)
-      if (urlRes.success) {
-        setHospitalData((prev) => ({ ...prev, logo_url: urlRes.url }))
-      }
+      setHospitalData((prev) => ({ ...prev, logo_url: res.logoUrl || prev.logo_url }))
       toast.success('Logo updated')
     } catch (error) {
       console.error(error)
       toast.error('Could not upload the logo')
     } finally {
       setUploadingLogo(false)
-      e.target.value = ''
     }
   }
 
@@ -208,7 +201,8 @@ export default function ProfilePage() {
         updates.profileData = {
           name: profileData.name,
           mobile: profileData.mobile,
-          avatar_url: profileData.avatar_url,
+          // avatar_url is deliberately absent: uploadAvatar saves it the moment
+          // the photo uploads, and a stale copy here would revert it.
           status: profileData.status,
         }
       } else if (isHospitalAdmin) {
@@ -227,7 +221,7 @@ export default function ProfilePage() {
           inpatient_services: hospitalData.inpatient_services,
           ambulance_services: hospitalData.ambulance_services,
           feedback_enabled: hospitalData.feedback_enabled,
-          logo_url: hospitalData.logo_url,
+          // logo_url is deliberately absent: the logo upload saves it.
         }
       }
 
@@ -391,7 +385,7 @@ export default function ProfilePage() {
               {uploadingAvatar ? 'Uploading…' : 'Change photo'}
               <input
                 type="file"
-                accept="image/*"
+                accept={AVATAR_ACCEPT}
                 className="hidden"
                 onChange={handleAvatarUpload}
                 disabled={uploadingAvatar}
@@ -552,7 +546,7 @@ export default function ProfilePage() {
                 </div>
               )}
 
-              {isEditing && isHospitalAdmin && (
+              {isHospitalAdmin && (
                 <label
                   className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-blue hover:text-brand-blue ${
                     uploadingLogo ? 'pointer-events-none opacity-50' : ''
@@ -563,10 +557,10 @@ export default function ProfilePage() {
                   ) : (
                     <Upload size={15} />
                   )}
-                  {uploadingLogo ? 'Uploading…' : 'Upload logo'}
+                  {uploadingLogo ? 'Uploading…' : hospitalData.logo_url ? 'Change logo' : 'Upload logo'}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept={IMAGE_ACCEPT}
                     className="hidden"
                     onChange={handleLogoUpload}
                     disabled={uploadingLogo}
@@ -574,7 +568,18 @@ export default function ProfilePage() {
                 </label>
               )}
             </div>
+            {isHospitalAdmin && (
+              <p className="mt-3 text-xs text-slate-500">
+                Printed at the top of every prescription. Saved as soon as it uploads.
+              </p>
+            )}
           </Section>
+
+          <div className="mt-8 border-t border-slate-200 pt-8">
+            <Section title="Hospital photos">
+              <HospitalGallery hospitalId={profile?.hospital_id} canEdit={isHospitalAdmin} />
+            </Section>
+          </div>
 
           <div className="mt-8 border-t border-slate-200 pt-8">
             {isEditing && isHospitalAdmin ? (

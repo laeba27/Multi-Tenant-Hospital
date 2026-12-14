@@ -32,6 +32,7 @@ import {
   CalendarClock,
   IndianRupee,
   History,
+  FlaskConical,
 } from 'lucide-react'
 import { useUserDetails } from '@/hooks/use-user-details'
 import { useRbac } from '@/hooks/use-rbac'
@@ -132,6 +133,7 @@ const roleBasedSidebarItems = {
     { icon: Hospital, label: 'Hospitals', href: '/dashboard/patient/hospitals' },
     { icon: Calendar, label: 'Appointments', href: '/dashboard/patient/appointments' },
     { icon: Clock, label: 'History', href: '/dashboard/patient/history' },
+    { icon: FlaskConical, label: 'Lab Reports', href: '/dashboard/patient/reports' },
     { icon: UserCircle, label: 'My Profile', href: '/dashboard/patient/profile' },
   ],
 }
@@ -267,9 +269,14 @@ export function Sidebar({ isOpen = false, onClose = () => {} }) {
             {/* User Info Card */}
             {!isLoading && profile && !collapsed && (
               <div className="mb-4 lg:mb-6 p-3 lg:p-4 bg-indigo-50 flex items-center gap-3 rounded-lg">
-                <div className="w-11 h-11 shrink-0 bg-indigo-600 rounded-full flex items-center justify-center text-white font-semibold">
-                  {profile.name?.charAt(0).toUpperCase()}
-                </div>
+                {profile.avatar_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- served via /api/avatar redirect to R2
+                  <img src={profile.avatar_url} alt="" className="w-11 h-11 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <div className="w-11 h-11 shrink-0 bg-indigo-600 rounded-full flex items-center justify-center text-white font-semibold">
+                    {profile.name?.charAt(0).toUpperCase()}
+                  </div>
+                )}
                 <div className="min-w-0">
                   <p className="font-semibold text-gray-900 text-sm truncate">{profile.name}</p>
                   <p className="text-xs text-gray-600 capitalize truncate">{profile.role?.replace('_', ' ')}</p>
@@ -280,9 +287,14 @@ export function Sidebar({ isOpen = false, onClose = () => {} }) {
             {/* Collapsed User Avatar */}
             {!isLoading && profile && collapsed && (
               <div className="mb-4 flex justify-center">
-                <div className="w-10 h-10 bg-indigo-600 rounded-full flex items-center justify-center text-white font-semibold">
-                  {profile.name?.charAt(0).toUpperCase()}
-                </div>
+                {profile.avatar_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- served via /api/avatar redirect to R2
+                  <img src={profile.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" />
+                ) : (
+                  <div className="w-10 h-10 bg-indigo-600 rounded-full flex items-center justify-center text-white font-semibold">
+                    {profile.name?.charAt(0).toUpperCase()}
+                  </div>
+                )}
               </div>
             )}
 

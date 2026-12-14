@@ -42,7 +42,7 @@ async function getDoctorWorkspace() {
   if (profile.hospital_id) {
     const { data: hospitalRecord } = await supabase
       .from('hospitals')
-      .select('registration_no, name, address, city, state, postal_code, phone, email')
+      .select('registration_no, name, address, city, state, postal_code, phone, email, logo_url')
       .eq('registration_no', profile.hospital_id)
       .single()
 
@@ -898,6 +898,178 @@ export async function createPrescriptionFromAppointment({
   }
 }
 
+// ---------------------------------------------------------------------------
+// Uploaded prescriptions: a photo / scan / PDF instead of the written form
+// ---------------------------------------------------------------------------
+//
+// An uploaded prescription is still a row in `prescriptions` -- so follow-ups,
+// the patient's history, the "prescribed" state on the appointment board all
+// keep working -- with metadata.source = 'upload' and the files listed in
+// metadata.document_ids. It has no prescription_values. The files themselves
+// are `documents` rows (scope 'prescription') tied to the appointment.
+
+const MAX_RX_FILES = 10
+
+/** 'upload' for a photographed/scanned prescription, 'written' otherwise. */
+function rxSource(metadata) {
+  return metadata?.source === 'upload' ? 'upload' : 'written'
+}
+
+/** Signed, short-lived URLs for an uploaded prescription's files. */
+async function loadRxFiles(admin, documentIds) {
+  const ids = Array.isArray(documentIds) ? documentIds.filter(Boolean) : []
+  if (!ids.length) return []
+  const { data } = await admin
+    .from('documents')
+    .select('id, storage_key, file_name, mime_type, size_bytes, created_at')
+    .in('id', ids)
+    .eq('scope', 'prescription')
+  const { getSignedDownloadUrl } = await import('@/lib/storage/r2')
+  const byId = new Map((data || []).map((d) => [d.id, d]))
+  // Keep the order the doctor uploaded the pages in.
+  return Promise.all(
+    ids
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map(async (d) => ({
+        id: d.id,
+        fileName: d.file_name,
+        mimeType: d.mime_type,
+        sizeBytes: d.size_bytes,
+        url: await getSignedDownloadUrl(d.storage_key, { expiresIn: 60 * 30, fileName: d.file_name }),
+      }))
+  )
+}
+
+/**
+ * Issue (or replace) the prescription for an appointment from files the doctor
+ * has just uploaded with uploadFile({ scope: 'prescription', appointmentId }).
+ *
+ * Replaces whatever prescription the appointment had, written or uploaded --
+ * the doctor confirms that in the UI. Earlier uploaded files are retired, not
+ * deleted, so the record stays auditable.
+ */
+export async function issueUploadedPrescription({ appointmentId, patientId, documentIds, followUpDate = null, note = '' } = {}) {
+  try {
+    const { supabase, profile, doctorRecord, hospital } = await getDoctorWorkspace()
+    if (!doctorRecord || !hospital) return { success: false, error: 'Doctor workspace not found' }
+
+    const ids = [...new Set(Array.isArray(documentIds) ? documentIds : [])]
+    if (!appointmentId || !patientId) return { success: false, error: 'Appointment and patient are required' }
+    if (ids.length === 0) return { success: false, error: 'Upload at least one page of the prescription' }
+    if (ids.length > MAX_RX_FILES) return { success: false, error: `At most ${MAX_RX_FILES} files per prescription` }
+
+    const { data: appointment } = await supabase
+      .from('appointments')
+      .select('id, patient_id, doctor_id, reason')
+      .eq('id', appointmentId)
+      .eq('doctor_id', doctorRecord.id)
+      .maybeSingle()
+    if (!appointment) return { success: false, error: 'Appointment not found or does not belong to you' }
+    if (appointment.patient_id !== patientId) return { success: false, error: 'Patient does not match appointment' }
+
+    // The files must be prescription uploads THIS doctor made for THIS
+    // appointment -- not someone else's document id passed in by the client.
+    const admin = createServiceRoleClient()
+    const { data: docs } = await admin
+      .from('documents')
+      .select('id')
+      .in('id', ids)
+      .eq('scope', 'prescription')
+      .eq('appointment_id', appointmentId)
+      .eq('patient_id', patientId)
+      .eq('uploaded_by', profile.id)
+      .is('deleted_at', null)
+    if ((docs || []).length !== ids.length) {
+      return { success: false, error: 'Some of the uploaded files could not be found. Please upload them again.' }
+    }
+
+    const cleanDate = typeof followUpDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(followUpDate) ? followUpDate : null
+    const summary = String(note || '').trim().slice(0, 2000) || null
+    const now = new Date().toISOString()
+    const metadata = {
+      source: 'upload',
+      document_ids: ids,
+      created_from_appointment: true,
+      appointment_reason: appointment.reason,
+    }
+
+    const { data: existing } = await supabase
+      .from('prescriptions')
+      .select('id, status, metadata')
+      .eq('appointment_id', appointmentId)
+      .eq('doctor_id', doctorRecord.id)
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    let prescription
+    if (existing?.id) {
+      const { data, error } = await supabase
+        .from('prescriptions')
+        .update({
+          status: 'amended',
+          template_id: null,
+          template_version_id: null,
+          clinical_summary: summary,
+          follow_up_date: cleanDate,
+          issued_at: now,
+          updated_at: now,
+          metadata: { ...metadata, last_action: 'replaced_with_upload' },
+        })
+        .eq('id', existing.id)
+        .eq('doctor_id', doctorRecord.id)
+        .select()
+        .single()
+      if (error) throw error
+      prescription = data
+
+      // A written prescription's entries no longer describe what was issued.
+      const { error: delError } = await supabase.from('prescription_values').delete().eq('prescription_id', existing.id)
+      if (delError) throw delError
+
+      // Retire the files of a previous upload that are not part of this one.
+      const oldIds = (existing.metadata?.document_ids || []).filter((id) => !ids.includes(id))
+      if (oldIds.length) {
+        await admin.from('documents').update({ deleted_at: now }).in('id', oldIds).eq('scope', 'prescription')
+      }
+    } else {
+      const { data, error } = await supabase
+        .from('prescriptions')
+        .insert({
+          hospital_id: hospital.registration_no,
+          doctor_id: doctorRecord.id,
+          created_by: profile.id,
+          patient_id: patientId,
+          appointment_id: appointmentId,
+          status: 'issued',
+          clinical_summary: summary,
+          follow_up_date: cleanDate,
+          issued_at: now,
+          template_snapshot: {},
+          metadata,
+        })
+        .select()
+        .single()
+      if (error) throw error
+      prescription = data
+    }
+
+    await supabase.from('prescription_audit_logs').insert({
+      prescription_id: prescription.id,
+      actor_id: profile.id,
+      event_type: existing?.id ? 'amended' : 'created',
+      payload: { appointment_id: appointmentId, source: 'upload', document_ids: ids },
+    })
+
+    return { success: true, prescriptionId: prescription.id, wasUpdate: Boolean(existing?.id) }
+  } catch (error) {
+    console.error('issueUploadedPrescription failed:', error)
+    return { success: false, error: 'Could not issue the prescription. Please try again.' }
+  }
+}
+
 /**
  * Get appointment with prescription history
  */
@@ -968,7 +1140,7 @@ export async function getAppointmentWithPrescriptions(appointmentId) {
     // Is there already a prescription for this appointment? (latest, non-cancelled)
     const { data: existing } = await supabase
       .from('prescriptions')
-      .select('id, status, template_id, template_version_id, follow_up_date, created_at, updated_at')
+      .select('id, status, template_id, template_version_id, follow_up_date, clinical_summary, metadata, created_at, updated_at')
       .eq('appointment_id', appointmentId)
       .eq('doctor_id', doctorRecord.id)
       .neq('status', 'cancelled')
@@ -1005,14 +1177,30 @@ export async function getAppointmentWithPrescriptions(appointmentId) {
       }
     }
 
+    const existingSource = existing ? rxSource(existing.metadata) : null
+    const existingFiles =
+      existingSource === 'upload'
+        ? await loadRxFiles(createServiceRoleClient(), existing.metadata?.document_ids)
+        : []
+
     return {
       appointment: mapAppointment(appointment),
-      prescriptions: existing ? [existing] : [],
+      prescriptions: existing ? [{ ...existing, metadata: undefined, source: existingSource }] : [],
       appointmentStatus: existing?.status || 'pending',
       hasPrescription: Boolean(existing),
       existingPrescriptionId: existing?.id || null,
       existingTemplateId,
       existingRows,
+      // 'written' | 'upload' | null, and for an upload its files + details.
+      existingSource,
+      existingUpload:
+        existingSource === 'upload'
+          ? {
+              files: existingFiles,
+              followUpDate: existing.follow_up_date || '',
+              note: existing.clinical_summary || '',
+            }
+          : null,
     }
   } catch (error) {
     console.error('Error fetching appointment:', error)
@@ -1141,7 +1329,7 @@ export async function getMyPrescriptionDocument(prescriptionId) {
 
     const { data: rx } = await admin
       .from('prescriptions')
-      .select('id, hospital_id, doctor_id, patient_id, appointment_id, status, issued_at, created_at')
+      .select('id, hospital_id, doctor_id, patient_id, appointment_id, status, issued_at, created_at, metadata, clinical_summary, follow_up_date')
       .eq('id', prescriptionId)
       .maybeSingle()
     if (!rx || !myPatientIds.includes(rx.patient_id) || !PATIENT_VISIBLE_STATUSES.includes(rx.status)) {
@@ -1173,7 +1361,7 @@ export async function getDoctorPrescriptionDocument(prescriptionId) {
     const admin = createServiceRoleClient()
     const { data: rx } = await admin
       .from('prescriptions')
-      .select('id, hospital_id, doctor_id, patient_id, appointment_id, status, issued_at, created_at')
+      .select('id, hospital_id, doctor_id, patient_id, appointment_id, status, issued_at, created_at, metadata, clinical_summary, follow_up_date')
       .eq('id', prescriptionId)
       .maybeSingle()
     if (!rx || rx.doctor_id !== doctorRecord.id || rx.status === 'cancelled') {
@@ -1189,6 +1377,33 @@ export async function getDoctorPrescriptionDocument(prescriptionId) {
 
 /** Builds the preview data for a prescription row the caller may already see. */
 async function loadPrescriptionDocument(admin, rx) {
+    // A photographed / scanned prescription: the files ARE the document.
+    if (rxSource(rx.metadata) === 'upload') {
+      const [files, hospitalRes, doctorRes] = await Promise.all([
+        loadRxFiles(admin, rx.metadata?.document_ids),
+        admin
+          .from('hospitals')
+          .select('registration_no, name, address, city, state, postal_code, phone, email, logo_url')
+          .eq('registration_no', rx.hospital_id)
+          .maybeSingle(),
+        rx.doctor_id
+          ? admin.from('staff').select('name').eq('id', rx.doctor_id).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ])
+      return {
+        success: true,
+        source: 'upload',
+        prescriptionId: rx.id,
+        files,
+        note: rx.clinical_summary || '',
+        followUpDate: rx.follow_up_date || null,
+        hospital: hospitalRes.data || null,
+        doctor: { name: doctorRes.data?.name?.trim() || 'N/A' },
+        appointmentId: rx.appointment_id,
+        issuedAt: rx.issued_at || rx.created_at,
+      }
+    }
+
     const { data: values, error: valuesError } = await admin
       .from('prescription_values')
       .select('field_id, section_key, value, sort_order')
@@ -1254,7 +1469,7 @@ async function loadPrescriptionDocument(admin, rx) {
       admin.from('patients').select(patientSelect).eq('id', rx.patient_id).maybeSingle(),
       admin
         .from('hospitals')
-        .select('registration_no, name, address, city, state, postal_code, phone, email')
+        .select('registration_no, name, address, city, state, postal_code, phone, email, logo_url')
         .eq('registration_no', rx.hospital_id)
         .maybeSingle(),
       rx.doctor_id
@@ -1281,6 +1496,7 @@ async function loadPrescriptionDocument(admin, rx) {
 
     return {
       success: true,
+      source: 'written',
       prescriptionId: rx.id,
       template,
       rows,

@@ -29,6 +29,8 @@ import {
   buildPreviewSections,
 } from '@/components/prescriptions/AppointmentCustomPrescriptionComposer'
 import { toast } from 'sonner'
+import { UploadedPrescriptionModal, RxSourceBadge } from '@/components/prescriptions/UploadedPrescription'
+import { MedicalReportsPanel } from '@/components/patients/MedicalReportsPanel'
 
 const APPT_TYPE_LABEL = {
   consultation: 'Consultation',
@@ -245,6 +247,11 @@ function PatientDetail({ detail }) {
       </div>
 
       <div className="p-5 space-y-6 max-h-[calc(100vh-340px)] overflow-y-auto">
+        {/* Lab reports -- added by the patient or by the hospital */}
+        {patient.hospitalId && (
+          <MedicalReportsPanel key={patient.id} viewer="staff" patientId={patient.id} hospitalId={patient.hospitalId} />
+        )}
+
         {/* Prescriptions */}
         <section>
           <h3 className="text-[13px] font-bold uppercase tracking-wide text-gray-700 flex items-center gap-1.5 mb-3">
@@ -285,6 +292,7 @@ function PatientDetail({ detail }) {
                         >
                           {rx.status}
                         </Badge>
+                        <RxSourceBadge source={rx.source} className="ml-1.5" />
                       </td>
                       <td className="px-3 py-2 text-right">
                         <Button
@@ -343,7 +351,10 @@ function PatientDetail({ detail }) {
 
       {/* Prescription view: the same printed prescription as the editor's
           preview, with download / print / share. */}
-      {viewDoc && (
+      {viewDoc?.source === 'upload' && (
+        <UploadedPrescriptionModal doc={viewDoc} onClose={() => setViewDoc(null)} />
+      )}
+      {viewDoc && viewDoc.source !== 'upload' && (
         <PrescriptionPreviewModal
           title="Prescription"
           onClose={() => setViewDoc(null)}

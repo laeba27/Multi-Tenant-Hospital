@@ -2,8 +2,12 @@
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useState } from 'react'
 import { AppointmentCustomPrescriptionComposer } from '@/components/prescriptions/AppointmentCustomPrescriptionComposer'
-import { ChevronLeft, Sparkles } from 'lucide-react'
+import { UploadPrescriptionPanel, RxSourceBadge } from '@/components/prescriptions/UploadedPrescription'
+import { MedicalReportsPanel } from '@/components/patients/MedicalReportsPanel'
+import { ChevronLeft, Sparkles, PenLine, Camera } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import Link from 'next/link'
 
 export function AppointmentDetailsView({
@@ -13,9 +17,20 @@ export function AppointmentDetailsView({
   appointmentId,
   showPrescriptionComposer = true,
 }) {
-  const { appointment, prescriptions, appointmentStatus, hasPrescription, existingRows, existingTemplateId } =
-    appointmentData
+  const {
+    appointment,
+    appointmentStatus,
+    hasPrescription,
+    existingRows,
+    existingTemplateId,
+    existingSource = null,
+    existingUpload = null,
+  } = appointmentData
   const patient = appointment?.patient || {}
+  const hospitalId = composerData?.hospital?.registration_no || null
+  // Write in the form, or upload a photo/scan. Opens on whichever the existing
+  // prescription used.
+  const [mode, setMode] = useState(existingSource === 'upload' ? 'upload' : 'write')
 
   const statusColors = {
     pending: 'bg-amber-50 text-amber-700 ring-amber-200',
@@ -69,6 +84,7 @@ export function AppointmentDetailsView({
                 {appointmentStatus}
               </Badge>
             )}
+            {hasPrescription && <RxSourceBadge source={existingSource} className="hidden sm:inline-flex" />}
           </div>
           <Button
             asChild
@@ -129,8 +145,50 @@ export function AppointmentDetailsView({
           )}
         </div>
 
-        {/* Composer */}
+        {/* Lab reports and other records -- the patient's or the hospital's. */}
+        {hospitalId && patient.id && (
+          <MedicalReportsPanel patientId={patient.id} hospitalId={hospitalId} viewer="staff" collapsible />
+        )}
+
+        {/* Write the prescription, or upload a photo / scan of it */}
         {showPrescriptionComposer && (
+          <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5" role="tablist">
+            {[
+              { value: 'write', label: 'Write prescription', icon: PenLine },
+              { value: 'upload', label: 'Upload photo / PDF', icon: Camera },
+            ].map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={mode === value}
+                onClick={() => setMode(value)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[13px] font-semibold transition-colors',
+                  mode === value ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showPrescriptionComposer && mode === 'upload' && (
+          <UploadPrescriptionPanel
+            appointmentId={appointmentId}
+            patientId={patient.id}
+            hospitalId={hospitalId}
+            existingSource={hasPrescription ? existingSource : null}
+            existingUpload={existingUpload}
+          />
+        )}
+
+        {/* Composer. Kept mounted while on the upload tab so a half-written
+            prescription survives a look at the other tab. */}
+        {showPrescriptionComposer && (
+          <div className={mode === 'write' ? undefined : 'hidden'}>
           <AppointmentCustomPrescriptionComposer
             appointmentId={appointmentId}
             appointment={appointment}
@@ -146,6 +204,7 @@ export function AppointmentDetailsView({
               console.log('Prescription submitted:', data)
             }}
           />
+          </div>
         )}
       </div>
     </div>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   User, Phone, HeartPulse, Siren, ShieldCheck, Building2, Pencil, X, Save, Loader2, KeyRound, Mail,
-  Copy, Lock, BadgeCheck, AlertTriangle,
+  Copy, Lock, BadgeCheck, AlertTriangle, Camera,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -21,6 +21,7 @@ import { sendMyEmailOtp } from '@/actions/patients'
 import { patientAge } from '@/lib/patients/age'
 import ChangePasswordDialog from '@/components/patients/ChangePasswordDialog'
 import { cn } from '@/lib/utils'
+import { uploadAvatar, AVATAR_ACCEPT } from '@/lib/images/upload-avatar'
 
 const GENDERS = ['Male', 'Female', 'Other']
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
@@ -52,6 +53,31 @@ export default function PatientProfileView() {
   const [saving, setSaving] = useState(false)
   const [pwOpen, setPwOpen] = useState(false)
   const [emailOpen, setEmailOpen] = useState(false)
+  const [avatarPreview, setAvatarPreview] = useState(null)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+
+  const onAvatarPicked = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const local = URL.createObjectURL(file)
+    setAvatarPreview(local)
+    setUploadingAvatar(true)
+    try {
+      const res = await uploadAvatar(file)
+      if (!res.success) { toast.error(res.error); setAvatarPreview(null); return }
+      setData((d) => ({ ...d, profile: { ...d.profile, avatar_url: res.url } }))
+      setAvatarPreview(null)
+      toast.success('Profile picture updated')
+    } catch (err) {
+      console.error(err)
+      toast.error('Could not upload that image')
+      setAvatarPreview(null)
+    } finally {
+      setUploadingAvatar(false)
+      URL.revokeObjectURL(local)
+    }
+  }
 
   const load = useCallback(async () => {
     const res = await getMyPatientProfile()
@@ -116,8 +142,31 @@ export default function PatientProfileView() {
 
       {/* Identity */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
-        <div className="h-14 w-14 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xl font-semibold shrink-0">
-          {(p.name || '?').charAt(0).toUpperCase()}
+        <div className="relative h-14 w-14 shrink-0">
+          {avatarPreview || p.avatar_url ? (
+            // eslint-disable-next-line @next/next/no-img-element -- served via /api/avatar redirect to R2
+            <img src={avatarPreview || p.avatar_url} alt="" className="h-14 w-14 rounded-full object-cover ring-1 ring-gray-200" />
+          ) : (
+            <div className="h-14 w-14 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xl font-semibold">
+              {(p.name || '?').charAt(0).toUpperCase()}
+            </div>
+          )}
+          {uploadingAvatar && (
+            <div className="absolute inset-0 flex items-center justify-center rounded-full bg-white/70">
+              <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+            </div>
+          )}
+          <label
+            className={cn(
+              'absolute -bottom-1 -right-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow hover:bg-indigo-700',
+              uploadingAvatar && 'pointer-events-none opacity-50'
+            )}
+            title="Change profile picture"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span className="sr-only">Change profile picture</span>
+            <input type="file" accept={AVATAR_ACCEPT} className="hidden" onChange={onAvatarPicked} disabled={uploadingAvatar} />
+          </label>
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-lg font-semibold text-gray-900 truncate">{p.name || '—'}</p>

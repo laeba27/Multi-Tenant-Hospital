@@ -24,6 +24,7 @@ import {
   Empty, STATUS_BADGE, STATUS_LABEL, money, fmtDate,
 } from '@/components/patients/portal-ui'
 import { cn } from '@/lib/utils'
+import { UploadedPrescriptionModal, RxSourceBadge } from '@/components/prescriptions/UploadedPrescription'
 
 const TABS = [
   { value: 'past', label: 'Past visits' },
@@ -108,6 +109,7 @@ export default function MyHistoryView() {
     const res = await getMyPrescriptionDocument(id)
     setOpening(null)
     if (!res.success) { toast.error(res.error || 'Could not open the prescription'); return }
+    if (res.source === 'upload') { setRxDoc(res); return }
     if (buildPreviewSections(res.template, res.rows).length === 0) {
       toast.info('No details were recorded on this prescription', {
         description: 'Please ask your doctor to issue it again.',
@@ -217,7 +219,10 @@ export default function MyHistoryView() {
       </Dialog>
 
       {/* Prescription viewer (same document the doctor issued) */}
-      {rxDoc && (
+      {rxDoc?.source === 'upload' && (
+        <UploadedPrescriptionModal doc={rxDoc} onClose={() => setRxDoc(null)} />
+      )}
+      {rxDoc && rxDoc.source !== 'upload' && (
         <PrescriptionPreviewModal
           title="Prescription"
           onClose={() => setRxDoc(null)}
@@ -333,6 +338,7 @@ function PrescriptionLine({ p, opening, onOpen, showHospital = false }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-gray-900">
           Prescription
+          <RxSourceBadge source={p.source === 'upload' ? 'upload' : 'written'} className="ml-2 align-middle" />
           {p.status === 'amended' && (
             <Badge className="ml-2 text-[10px] uppercase bg-amber-100 text-amber-800 border border-amber-200">Amended</Badge>
           )}

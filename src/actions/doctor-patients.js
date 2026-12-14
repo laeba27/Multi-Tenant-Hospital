@@ -37,6 +37,7 @@ function fmtPatient(patientRecord) {
   const p = patientRecord?.profile || {}
   return {
     id: patientRecord?.id,
+    hospitalId: patientRecord?.hospital_id || null,
     registrationNo: patientRecord?.registration_no || p.registration_no || '',
     name: p.name || 'Unknown patient',
     email: p.email || '',
@@ -163,7 +164,7 @@ export async function getDoctorPatientDetail(identifier) {
     .from('prescriptions')
     .select(`
       id, appointment_id, status, clinical_summary, follow_up_date,
-      issued_at, created_at, updated_at,
+      issued_at, created_at, updated_at, source:metadata->>source,
       prescription_values ( field_id, section_key, field_key, label, value, rendered_value, sort_order )
     `)
     .eq('doctor_id', doctorRecord.id)
@@ -174,6 +175,7 @@ export async function getDoctorPatientDetail(identifier) {
     id: rx.id,
     appointmentId: rx.appointment_id,
     status: rx.status,
+    source: rx.source === 'upload' ? 'upload' : 'written',
     clinicalSummary: rx.clinical_summary || '',
     followUpDate: rx.follow_up_date || null,
     issuedAt: rx.issued_at || null,

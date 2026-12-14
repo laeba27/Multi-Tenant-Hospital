@@ -1637,6 +1637,20 @@ export function PrescriptionPreviewModal({
       else iframe.onload = () => resolve()
     })
 
+    // The hospital logo loads asynchronously; capture before it arrives and
+    // the PDF header has a blank square. A broken logo must not block the PDF.
+    await Promise.all(
+      Array.from(doc.images).map((img) =>
+        img.complete
+          ? null
+          : new Promise((resolve) => {
+              img.onload = resolve
+              img.onerror = resolve
+              setTimeout(resolve, 4000)
+            })
+      )
+    )
+
     // Grow the iframe to the full content height so nothing is clipped and
     // every block measures its true position.
     iframe.style.height = `${doc.documentElement.scrollHeight + 40}px`
@@ -2035,14 +2049,33 @@ function buildPrescriptionHtml({
     .filter(Boolean)
     .join(' / ')
 
+  // The logo route lives on our own origin. Made absolute because the print
+  // window is opened from about:blank, and same-origin so html2canvas can draw
+  // it into the PDF without tainting the canvas.
+  const logoSrc =
+    hospital?.logo_url && typeof window !== 'undefined'
+      ? new URL(hospital.logo_url, window.location.origin).href
+      : null
+
   // ---- HEADER (repeats every page via <thead>) ----------------------------
-  const headerCell = `
-    <div style="text-align:center;padding:6px 0 8px">
+  // With a logo: logo left, text centred, and an equal-width spacer right so
+  // the name stays centred on the page.
+  const headerText = `
       <div style="font-size:19px;font-weight:800;letter-spacing:.02em;color:${accent};text-transform:uppercase">${esc(
     hospital?.name || 'Hospital Name'
   )}</div>
       <div style="font-size:10px;color:#475569;margin-top:2px">${esc(hospAddrFull)}</div>
-      <div style="font-size:10px;color:#475569">${esc(hospContact)}</div>
+      <div style="font-size:10px;color:#475569">${esc(hospContact)}</div>`
+  const headerCell = logoSrc
+    ? `
+    <table style="width:100%;border-collapse:collapse;padding:6px 0 8px"><tr>
+      <td style="width:72px;vertical-align:middle;padding:4px 0"><img src="${esc(logoSrc)}" alt="" style="max-height:60px;max-width:72px;object-fit:contain;display:block" /></td>
+      <td style="text-align:center;vertical-align:middle;padding:6px 0 8px">${headerText}</td>
+      <td style="width:72px"></td>
+    </tr></table>
+    <div style="height:3px;background:${accent}"></div>`
+    : `
+    <div style="text-align:center;padding:6px 0 8px">${headerText}
     </div>
     <div style="height:3px;background:${accent}"></div>`
 

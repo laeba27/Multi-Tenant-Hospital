@@ -1066,6 +1066,7 @@ export async function getMyVisitHistory() {
         .from('prescriptions')
         .select(`
           id, hospital_id, appointment_id, status, clinical_summary, follow_up_date, issued_at, created_at,
+          source:metadata->>source,
           hospital:hospitals!prescriptions_hospital_id_fkey ( name, city ),
           doctor:staff!prescriptions_doctor_id_fkey ( name )
         `)

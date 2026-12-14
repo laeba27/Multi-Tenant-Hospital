@@ -375,6 +375,7 @@ export async function getDoctorAppointments(doctorId) {
         prescriptions:prescriptions!appointment_id (
           id,
           status,
+          source:metadata->>source,
           issued_at,
           created_at
         )
@@ -396,6 +397,8 @@ export async function getDoctorAppointments(doctorId) {
         prescription_state: active ? active.status || 'draft' : 'pending',
         has_prescription: Boolean(active),
         prescription_id: active?.id || null,
+        // 'upload' when the doctor uploaded a photo/scan instead of writing it.
+        prescription_source: active ? (active.source === 'upload' ? 'upload' : 'written') : null,
       }
     })
   } catch (error) {

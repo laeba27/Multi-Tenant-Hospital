@@ -5,6 +5,7 @@ import { Building2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { getMyHospitalRecords } from '@/actions/patients'
 import { Section, Empty, HospitalCard } from '@/components/patients/portal-ui'
+import { HospitalGallery } from '@/components/hospital/HospitalGallery'
 
 export default function MyHospitalsView() {
   const [records, setRecords] = useState([])
@@ -39,7 +40,13 @@ export default function MyHospitalsView() {
           <Empty>You are not registered at any hospital yet.</Empty>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {records.map((r) => <HospitalCard key={r.id} record={r} />)}
+            {records.map((r) => (
+              <div key={r.id} className="space-y-2 min-w-0">
+                <HospitalCard record={r} />
+                {/* The hospital's own photos, when it has uploaded any. */}
+                <HospitalGallery hospitalId={r.hospital_id} compact hideWhenEmpty />
+              </div>
+            ))}
           </div>
         )}
       </Section>
