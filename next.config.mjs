@@ -7,11 +7,11 @@ const nextConfig = {
   // surfaces as an Internal Server Error until .next is deleted.
   distDir: process.env.NEXT_DIST_DIR || '.next',
 
-  // File uploads go through a server action (src/actions/documents.js). The
-  // default 1 MB limit rejects an ordinary PDF; 4 MB stays under Vercel's 4.5 MB
-  // request cap. Bigger files are uploaded straight to R2 instead.
+  // File uploads go through a server action (src/actions/documents.js). Files
+  // are capped at 2 MB (src/lib/uploads/limits.js); the default 1 MB body limit
+  // would reject them, so allow 3 MB -- the file plus the multipart envelope.
   experimental: {
-    serverActions: { bodySizeLimit: '4mb' },
+    serverActions: { bodySizeLimit: '3mb' },
   },
 }
 

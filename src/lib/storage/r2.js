@@ -5,10 +5,10 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
-  HeadObjectCommand,
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '@/lib/uploads/limits'
 
 /**
  * Cloudflare R2. Speaks the S3 API, so we drive it with the AWS SDK.
@@ -54,30 +54,30 @@ function client() {
   return _client
 }
 
-/** What each surface is allowed to receive, and how big. */
+/** What each surface is allowed to receive, and how big (see lib/uploads/limits). */
 export const UPLOAD_RULES = {
   avatar: {
-    maxBytes: 5 * 1024 * 1024, // 5 MB
+    maxBytes: MAX_UPLOAD_BYTES,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: false,
   },
   hospital_media: {
-    maxBytes: 10 * 1024 * 1024, // 10 MB
+    maxBytes: MAX_UPLOAD_BYTES,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: true,
   },
   notice_media: {
-    maxBytes: 10 * 1024 * 1024,
+    maxBytes: MAX_UPLOAD_BYTES,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: true,
   },
   prescription: {
-    maxBytes: 20 * 1024 * 1024, // 20 MB -- scanned PDFs get large
+    maxBytes: MAX_UPLOAD_BYTES,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
     isPublic: false,
   },
   medical_report: {
-    maxBytes: 20 * 1024 * 1024,
+    maxBytes: MAX_UPLOAD_BYTES,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
     isPublic: false,
   },
@@ -101,7 +101,10 @@ export function validateUpload(scope, { mimeType, sizeBytes }) {
   if (sizeBytes > rule.maxBytes) {
     return {
       ok: false,
-      error: `That file is too large. Maximum ${Math.round(rule.maxBytes / 1024 / 1024)} MB.`,
+      error:
+        mimeType === 'application/pdf'
+          ? `That PDF is too large (maximum ${MAX_UPLOAD_LABEL}). Upload a photo of each page instead.`
+          : `That file is too large. Maximum ${MAX_UPLOAD_LABEL}.`,
     }
   }
   return { ok: true, rule }
@@ -181,31 +184,6 @@ export async function getSignedDownloadUrl(key, { expiresIn = 300, fileName } = 
 export function getPublicUrl(key) {
   if (!PUBLIC_BASE_URL) return null
   return `${PUBLIC_BASE_URL.replace(/\/$/, '')}/${key}`
-}
-
-/**
- * A short-lived URL the BROWSER can PUT a file to directly, bypassing our
- * server. Used for files too big to pass through a server action (Vercel
- * rejects request bodies over 4.5 MB). R2 does NOT enforce the Content-Type
- * signed here (verified), so finishDirectUpload re-checks the stored object's
- * type and size and deletes it if either is wrong.
- *
- * Needs a CORS rule on the bucket allowing PUT from the app's origin.
- */
-export async function getSignedUploadUrl(key, { mimeType, expiresIn = 600 }) {
-  const command = new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: mimeType })
-  return getSignedUrl(client(), command, { expiresIn })
-}
-
-/** Size and type of an object as R2 actually stored it, or null if missing. */
-export async function headObject(key) {
-  try {
-    const res = await client().send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }))
-    return { sizeBytes: res.ContentLength, mimeType: res.ContentType }
-  } catch (error) {
-    if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound') return null
-    throw error
-  }
 }
 
 /** The object's bytes as a web stream, for serving same-origin through a route. */

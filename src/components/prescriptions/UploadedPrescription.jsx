@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { issueUploadedPrescription } from '@/actions/prescriptions'
-import { uploadFile, DOCUMENT_ACCEPT, formatBytes } from '@/lib/uploads/client'
+import { uploadFile, DOCUMENT_ACCEPT, formatBytes, MAX_UPLOAD_LABEL } from '@/lib/uploads/client'
 import { cn } from '@/lib/utils'
 
 const MAX_FILES = 10
@@ -266,7 +266,7 @@ export function UploadPrescriptionPanel({
           >
             <Camera className="h-6 w-6 text-slate-400" />
             <span className="text-sm font-medium text-slate-700">Take a photo or choose files</span>
-            <span className="text-xs text-slate-500">JPG, PNG, WebP or PDF · up to {MAX_FILES} pages</span>
+            <span className="text-xs text-slate-500">Photos are compressed · PDF max {MAX_UPLOAD_LABEL} · up to {MAX_FILES} pages</span>
             <input type="file" accept={DOCUMENT_ACCEPT} multiple className="hidden" onChange={onPick} disabled={Boolean(busy)} />
           </label>
 

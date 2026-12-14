@@ -1,26 +1,26 @@
 'use client'
 
-import { uploadDocument, startDirectUpload, finishDirectUpload } from '@/actions/documents'
+import { uploadDocument } from '@/actions/documents'
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from './limits'
 
 /**
- * Browser-side upload for every surface (gallery, logo, prescriptions, lab
- * reports). Two jobs:
+ * Browser-side upload for every surface (avatar, gallery, logo, prescriptions,
+ * lab reports).
  *
- *  1. Shrink photos before they leave the device. A phone photo is 3-8 MB; at
- *     2000px it is still perfectly legible (a lab report, a handwritten
- *     prescription) and ~300-600 KB.
- *  2. Pick the route. Small files go through a server action. Anything bigger
- *     goes straight to R2 on a signed URL, because Vercel rejects request
- *     bodies over 4.5 MB -- that path needs a CORS rule on the bucket.
+ * Photos are shrunk before they leave the device: a phone photo is 3-8 MB, and
+ * at 2000px it is still perfectly legible (a lab report, a handwritten
+ * prescription) at ~300-900 KB. The size limit (MAX_UPLOAD_BYTES) applies to
+ * what is uploaded, so it is checked AFTER shrinking -- a big photo is fine, a
+ * big PDF is not. The server checks again on the real bytes.
  */
 
+export { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL }
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const DOCUMENT_ACCEPT = [...IMAGE_TYPES, 'application/pdf'].join(',')
 export const IMAGE_ACCEPT = IMAGE_TYPES.join(',')
 
-// Under Next's server-action body limit (set to 4 MB in next.config.mjs) with
-// room for the multipart envelope.
-const SERVER_ACTION_MAX = 3.5 * 1024 * 1024
+// Decoding a huge image can freeze a phone; nothing sensible is this big.
+const MAX_IMAGE_INPUT = 40 * 1024 * 1024
 
 async function decode(file) {
   try {
@@ -93,6 +93,54 @@ export async function resizeImage(file, { maxSide = 2000, square = false, qualit
 }
 
 /**
+ * The file that would actually be uploaded, or { error } if it can't be made
+ * to fit. Images are shrunk; if the result is still over the limit (a very
+ * detailed photo), they are shrunk once more, harder, before giving up.
+ */
+export async function prepareUpload(file, resize = {}) {
+  if (!file || file.size === 0) return { error: 'That file is empty.' }
+
+  if (!IMAGE_TYPES.includes(file.type)) {
+    if (file.type === 'application/pdf' && file.size > MAX_UPLOAD_BYTES) {
+      return {
+        error: `"${file.name}" is ${formatBytes(file.size)}; PDFs can be at most ${MAX_UPLOAD_LABEL}. Upload a photo of each page instead -- photos are compressed automatically.`,
+      }
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return { error: `"${file.name}" is too large. Maximum ${MAX_UPLOAD_LABEL}.` }
+    }
+    return { file }
+  }
+
+  if (file.size > MAX_IMAGE_INPUT) {
+    return { error: `"${file.name}" is too large to process. Please choose a smaller photo.` }
+  }
+  if (resize === false) {
+    return file.size > MAX_UPLOAD_BYTES
+      ? { error: `"${file.name}" is too large. Maximum ${MAX_UPLOAD_LABEL}.` }
+      : { file }
+  }
+
+  try {
+    let out = await resizeImage(file, resize)
+    if (out.size > MAX_UPLOAD_BYTES) {
+      out = await resizeImage(file, {
+        ...resize,
+        maxSide: Math.round((resize.maxSide || 2000) * 0.75),
+        quality: 0.72,
+        type: resize.type === 'image/png' ? 'image/webp' : resize.type,
+      })
+    }
+    if (out.size > MAX_UPLOAD_BYTES) {
+      return { error: `"${file.name}" is still over ${MAX_UPLOAD_LABEL} after compressing. Please choose a smaller photo.` }
+    }
+    return { file: out }
+  } catch (error) {
+    return { error: error.message }
+  }
+}
+
+/**
  * Upload one file. `resize` is passed to resizeImage for images (false to send
  * the original). Resolves to the server's result:
  *   { success, document, avatarUrl?, logoUrl? } or { success: false, error }.
@@ -101,56 +149,18 @@ export async function uploadFile(
   file,
   { scope, hospitalId, patientId, title, description, documentType, appointmentId, resize = {} } = {}
 ) {
-  let prepared = file
-  if (resize !== false && IMAGE_TYPES.includes(file.type)) {
-    try {
-      prepared = await resizeImage(file, resize)
-    } catch (error) {
-      return { success: false, error: error.message }
-    }
+  const prepared = await prepareUpload(file, resize)
+  if (prepared.error) return { success: false, error: prepared.error }
+
+  const form = new FormData()
+  form.append('file', prepared.file)
+  form.append('scope', scope)
+  if (hospitalId) form.append('hospitalId', hospitalId)
+  if (patientId) form.append('patientId', patientId)
+  for (const [k, v] of Object.entries({ title, description, documentType, appointmentId })) {
+    if (v) form.append(k, v)
   }
-
-  const meta = { title, description, documentType, appointmentId }
-
-  if (prepared.size <= SERVER_ACTION_MAX) {
-    const form = new FormData()
-    form.append('file', prepared)
-    form.append('scope', scope)
-    if (hospitalId) form.append('hospitalId', hospitalId)
-    if (patientId) form.append('patientId', patientId)
-    for (const [k, v] of Object.entries(meta)) if (v) form.append(k, v)
-    return uploadDocument(form)
-  }
-
-  // Large file: straight to R2.
-  const start = await startDirectUpload({
-    scope,
-    hospitalId: hospitalId || null,
-    patientId: patientId || null,
-    mimeType: prepared.type,
-    sizeBytes: prepared.size,
-    fileName: prepared.name,
-  })
-  if (!start.success) return start
-
-  try {
-    const res = await fetch(start.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': prepared.type },
-      body: prepared,
-    })
-    if (!res.ok) throw new Error(`R2 responded ${res.status}`)
-  } catch (error) {
-    // A TypeError here is almost always the bucket's CORS policy missing this
-    // site's origin.
-    console.error('Direct upload to R2 failed (check the bucket CORS policy):', error)
-    return {
-      success: false,
-      error: 'This file is too large to upload right now. Try a smaller file, or a photo instead of a scan.',
-    }
-  }
-
-  return finishDirectUpload(start.ticket, meta)
+  return uploadDocument(form)
 }
 
 export function formatBytes(n) {

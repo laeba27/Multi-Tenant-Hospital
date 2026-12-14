@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getPatientDocuments, getMyDocuments, getDocumentUrl, deleteDocument } from '@/actions/documents'
-import { uploadFile, DOCUMENT_ACCEPT, formatBytes } from '@/lib/uploads/client'
+import { uploadFile, DOCUMENT_ACCEPT, formatBytes, MAX_UPLOAD_LABEL } from '@/lib/uploads/client'
 import { cn } from '@/lib/utils'
 
 export const REPORT_TYPES = [
@@ -249,7 +249,7 @@ function AddReportForm({ isPatient, targets, onCancel, onDone }) {
           {files.length ? (
             <span className="block truncate">{files.map((f) => f.name).join(', ')}</span>
           ) : (
-            <>Take a photo or choose a file <span className="text-slate-500">(JPG, PNG, WebP, PDF · max 20 MB)</span></>
+            <>Take a photo or choose a file <span className="text-slate-500">(photos are compressed · PDF max {MAX_UPLOAD_LABEL})</span></>
           )}
         </span>
         <input type="file" accept={DOCUMENT_ACCEPT} multiple className="hidden" onChange={(e) => setFiles(Array.from(e.target.files || []).slice(0, 10))} disabled={Boolean(busy)} />

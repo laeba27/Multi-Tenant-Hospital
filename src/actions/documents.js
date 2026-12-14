@@ -2,16 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
-import { createHmac, timingSafeEqual } from 'crypto'
 import {
   isR2Configured,
   validateUpload,
   buildStorageKey,
   putObject,
   deleteObject,
-  headObject,
   getSignedDownloadUrl,
-  getSignedUploadUrl,
   getPublicUrl,
   UPLOAD_RULES,
 } from '@/lib/storage/r2'
@@ -238,8 +235,8 @@ async function recordUpload(actor, { scope, key, fileName, mimeType, sizeBytes, 
  * Upload a file through the server. Takes a FormData so the bytes stream from
  * the browser without a base64 round-trip.
  *
- * Good for files up to ~4 MB (images are shrunk in the browser first). Bigger
- * files must use startDirectUpload: Vercel rejects larger request bodies.
+ * Every upload is at most MAX_UPLOAD_BYTES (images are shrunk in the browser
+ * first), which fits in one request.
  *
  * Expects: file, scope, and whichever owner ids the scope requires, plus
  * optional title / description / documentType / appointmentId / noticeId.
@@ -296,119 +293,6 @@ export async function uploadDocument(formData) {
     hospitalId,
     patientId,
     meta: readMeta((k) => formData.get(k)),
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Direct-to-R2 upload, for files too large to pass through our server.
-//
-//   1. startDirectUpload: the same authority + type/size checks as above, then
-//      a signed PUT URL and a ticket that records what was authorised.
-//   2. The browser PUTs the file straight to R2.
-//   3. finishDirectUpload: verifies the ticket, re-checks the object R2 really
-//      stored (size, type), and records it.
-//
-// The ticket is HMAC-signed so step 3 cannot be pointed at a different key,
-// scope or owner than step 1 approved.
-// ---------------------------------------------------------------------------
-
-const TICKET_TTL_MS = 15 * 60 * 1000
-
-function ticketSecret() {
-  // Server-only and already required for uploads to work at all.
-  return `direct-upload:${process.env.R2_SECRET_ACCESS_KEY?.trim() || ''}`
-}
-
-function signTicket(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const sig = createHmac('sha256', ticketSecret()).update(body).digest('base64url')
-  return `${body}.${sig}`
-}
-
-function readTicket(ticket) {
-  const [body, sig] = String(ticket || '').split('.')
-  if (!body || !sig) return null
-  const expected = createHmac('sha256', ticketSecret()).update(body).digest()
-  const given = Buffer.from(sig, 'base64url')
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null
-  try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString())
-    return payload.exp > Date.now() ? payload : null
-  } catch {
-    return null
-  }
-}
-
-export async function startDirectUpload({ scope, hospitalId = null, patientId = null, mimeType, sizeBytes, fileName } = {}) {
-  if (!isR2Configured()) return { success: false, error: 'File storage is not configured yet.' }
-
-  const actor = await getActor()
-  if (!actor) return { success: false, error: 'Not signed in' }
-  if (!UPLOAD_RULES[scope]) return { success: false, error: `Unknown upload type: ${scope}` }
-  // Avatars and logos are always small after resizing; they use uploadDocument.
-  if (scope === 'avatar') return { success: false, error: 'Use the profile picture upload.' }
-
-  const check = validateUpload(scope, { mimeType, sizeBytes: Number(sizeBytes) })
-  if (!check.ok) return { success: false, error: check.error }
-
-  const profileId = actor.profile.id
-  const allowed = await canUpload(actor, scope, { hospitalId, patientId, profileId })
-  if (!allowed.ok) return { success: false, error: allowed.error }
-
-  const key = buildStorageKey(scope, { hospitalId, patientId, profileId, mimeType })
-  const uploadUrl = await getSignedUploadUrl(key, { mimeType })
-  const ticket = signTicket({
-    key,
-    scope,
-    hospitalId,
-    patientId,
-    mimeType,
-    fileName: String(fileName || 'upload').slice(0, 200),
-    by: profileId,
-    exp: Date.now() + TICKET_TTL_MS,
-  })
-
-  return { success: true, uploadUrl, ticket }
-}
-
-export async function finishDirectUpload(ticket, meta = {}) {
-  const t = readTicket(ticket)
-  if (!t) return { success: false, error: 'This upload expired. Please try again.' }
-
-  const actor = await getActor()
-  if (!actor || actor.profile.id !== t.by) return { success: false, error: 'Not signed in' }
-
-  // Re-check against what R2 actually stored -- the browser could have sent
-  // anything to the signed URL.
-  const stored = await headObject(t.key)
-  if (!stored) return { success: false, error: 'The file did not finish uploading. Please try again.' }
-
-  const check = validateUpload(t.scope, { mimeType: stored.mimeType, sizeBytes: stored.sizeBytes })
-  if (!check.ok || stored.mimeType !== t.mimeType) {
-    await deleteObject(t.key).catch(() => {})
-    return { success: false, error: check.error || 'That file type isn\'t allowed here.' }
-  }
-
-  // Authority may have changed in the minutes since step 1.
-  const allowed = await canUpload(actor, t.scope, {
-    hospitalId: t.hospitalId,
-    patientId: t.patientId,
-    profileId: actor.profile.id,
-  })
-  if (!allowed.ok) {
-    await deleteObject(t.key).catch(() => {})
-    return { success: false, error: allowed.error }
-  }
-
-  return recordUpload(actor, {
-    scope: t.scope,
-    key: t.key,
-    fileName: t.fileName,
-    mimeType: stored.mimeType,
-    sizeBytes: stored.sizeBytes,
-    hospitalId: t.hospitalId,
-    patientId: t.patientId,
-    meta: readMeta((k) => meta[k]),
   })
 }
 
