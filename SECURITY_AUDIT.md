@@ -5,7 +5,7 @@
 | Severity | Count | Status |
 |----------|-------|--------|
 | Critical | 6 | **All 6 FIXED** |
-| High | 5 | Fix before launch |
+| High | 5 | **All 5 FIXED** |
 | Medium | 7 | Plan to fix soon |
 | Low | 5 | Good to fix |
 
@@ -42,30 +42,25 @@
 
 ## High — Fix before launch
 
-### H1. PostgREST filter injection in searchPatients
-- **File:** `src/actions/patients.js:1631-1632`
-- **Issue:** User input `query` is interpolated directly into a `.or()` filter string: `` `id.ilike.%${query}%,...` ``. PostgREST parses commas and parentheses as grammar. A crafted input like `%,role.eq.super_admin)` can inject extra filter clauses and potentially extract data from other columns. The newer `searchPatientForHospital` has a `safe()` sanitizer — but this older function does not.
-- **Fix:** Apply the same `safe()` function (strip `(),`) to `query` before interpolating, or switch to individual `.ilike()` builder calls which are parameter-safe.
+### H1. ~~PostgREST filter injection in searchPatients~~ ✅ FIXED
+- **File:** `src/actions/patients.js`
+- **Fix applied:** Sanitize query input by stripping `(),` characters before interpolation into `.or()` filter string, matching the pattern used in `searchPatientForHospital`.
 
-### H2. Password reset tokens are replayable
-- **File:** `src/app/api/auth/reset-password-token/route.js:28-65`
-- **Issue:** The JWT reset token is verified and the password is changed, but the token is never invalidated. Until it expires (1 hour), the same token can be used repeatedly to set arbitrary passwords. If intercepted, the attacker has a full hour of access.
-- **Fix:** Store a one-time nonce (or the token's `jti`) in the DB when generating; mark it consumed on first use; reject reuse.
+### H2. ~~Password reset tokens are replayable~~ ✅ FIXED
+- **Files:** `src/lib/utils/jwt.js`, `src/app/api/auth/reset-password-token/route.js`
+- **Fix applied:** Added `jti` (random UUID) to generated reset tokens. On use, the `jti` is consumed via an in-memory set; replay attempts are rejected with a clear error message. Consumed entries auto-expire when the token would have expired.
 
-### H3. Stored XSS via dangerouslySetInnerHTML in prescriptions
-- **File:** `src/components/prescriptions/AppointmentCustomPrescriptionComposer.jsx:1942, 1993`
-- **Issue:** Prescription HTML is built by `buildPrescriptionHtml()` and rendered via `dangerouslySetInnerHTML`. The `esc()` helper escapes `&<>` but **not quotes** (`"` or `'`). Values interpolated into HTML attributes (like `src="${esc(...)}"`) can break out with `" onload="alert(1)`. Patient names, drug names, and clinical summaries from the DB are all vectors.
-- **Fix:** Add `"` → `&quot;` and `'` → `&#39;` to the `esc()` function. Consider running the final HTML through DOMPurify before rendering.
+### H3. ~~Stored XSS via dangerouslySetInnerHTML in prescriptions~~ ✅ FIXED
+- **File:** `src/components/prescriptions/AppointmentCustomPrescriptionComposer.jsx`
+- **Fix applied:** Added `"` → `&quot;` and `'` → `&#39;` escaping to the `esc()` function, preventing attribute breakout in HTML-rendered prescriptions.
 
-### H4. Exported server-action utilities leak data (invoices.js)
-- **File:** `src/actions/invoices.js:39-99`
-- **Issue:** `getPatientDetails`, `getDoctorDetails`, `getHospitalDetails` use `createAdminClient()` with no auth. Being `export async function` in a `'use server'` module makes them publicly callable server actions. Anyone can call `getPatientDetails(anyId)` and get full patient + profile data.
-- **Fix:** Make them non-exported private functions (remove `export`), or add auth checks. Use the RLS-enforced client where possible.
+### H4. ~~Exported server-action utilities leak data (invoices.js)~~ ✅ FIXED
+- **File:** `src/actions/invoices.js`
+- **Fix applied:** Replaced `createAdminClient()` with `createClient()` (RLS-enforced). Added auth checks: verify caller is signed in, has a staff role, and can only access data from their own hospital. Removed unused `getDoctorDetails` function.
 
-### H5. No security headers (CSP, X-Frame-Options, HSTS)
+### H5. ~~No security headers (CSP, X-Frame-Options, HSTS)~~ ✅ FIXED
 - **File:** `next.config.mjs`
-- **Issue:** No security headers configured. No Content-Security-Policy (XSS mitigation), no X-Frame-Options (clickjacking), no HSTS (HTTPS enforcement), no Referrer-Policy. The app can be iframed by any site.
-- **Fix:** Add a `headers()` block in `next.config.mjs`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security: max-age=31536000`, and a restrictive CSP.
+- **Fix applied:** Added security headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` (1 year with includeSubDomains), and `Permissions-Policy` restricting camera/mic/geolocation.
 
 ---
 

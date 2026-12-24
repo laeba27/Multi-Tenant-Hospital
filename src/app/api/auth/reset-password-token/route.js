@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { verifyPasswordResetToken } from '@/lib/utils/jwt'
+import { verifyPasswordResetToken, consumeResetToken } from '@/lib/utils/jwt'
 import { createAdminClient } from '@/lib/supabase/server'
 import { rateLimit } from '@/lib/rate-limit'
 
@@ -39,7 +39,15 @@ export async function POST(request) {
       )
     }
 
-    const { user_id, email, registration_no } = verification.data
+    const { user_id, email, registration_no, jti, exp } = verification.data
+
+    if (jti && !consumeResetToken(jti, (exp || 0) * 1000)) {
+      return NextResponse.json(
+        { error: 'This reset link has already been used. Please request a new one.' },
+        { status: 401 }
+      )
+    }
+
     const supabaseAdmin = await createAdminClient()
 
     // 2. Resolve the auth user (by id, falling back to email lookup).

@@ -33,19 +33,27 @@ async function insertInvoiceRow(row, run) {
   return result
 }
 
-/**
- * Fetch hospital details by registration number
- */
 export async function getHospitalDetails(registrationNo) {
   try {
-    const adminClient = await createAdminClient()
-    
-    const { data, error } = await adminClient
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return null
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('hospital_id, role')
+      .eq('id', user.id)
+      .single()
+
+    if (!profile || !['hospital_admin', 'receptionist', 'doctor'].includes(profile.role)) return null
+    if (profile.hospital_id !== registrationNo) return null
+
+    const { data, error } = await supabase
       .from('hospitals')
       .select('*')
       .eq('registration_no', registrationNo)
       .single()
-    
+
     if (error) throw error
     return data
   } catch (error) {
@@ -54,47 +62,34 @@ export async function getHospitalDetails(registrationNo) {
   }
 }
 
-/**
- * Fetch patient and profile details
- */
 export async function getPatientDetails(patientId) {
   try {
-    const adminClient = await createAdminClient()
-    
-    const { data, error } = await adminClient
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return null
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('hospital_id, role')
+      .eq('id', user.id)
+      .single()
+
+    if (!profile || !['hospital_admin', 'receptionist', 'doctor'].includes(profile.role)) return null
+
+    const { data, error } = await supabase
       .from('patients')
       .select(`
         *,
         profile:profile_id(id, registration_no, name, email, mobile, gender, date_of_birth, address, city, state, pincode)
       `)
       .eq('id', patientId)
+      .eq('hospital_id', profile.hospital_id)
       .single()
-    
+
     if (error) throw error
     return data
   } catch (error) {
     console.error('Error fetching patient details:', error)
-    return null
-  }
-}
-
-/**
- * Fetch doctor/staff details by ID
- */
-export async function getDoctorDetails(doctorId) {
-  try {
-    const adminClient = await createAdminClient()
-    
-    const { data, error } = await adminClient
-      .from('profiles')
-      .select('id, name, registration_no, email, mobile, role')
-      .eq('id', doctorId)
-      .single()
-    
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('Error fetching doctor details:', error)
     return null
   }
 }

@@ -510,7 +510,7 @@ export async function getBookableHospitals() {
   // so filter case-insensitively in JS rather than a case-sensitive SQL IN.
   const { data: allHospitals, error } = await supabase
     .from('hospitals')
-    .select('registration_no, name, city, state, phone, account_status')
+    .select('registration_no, name, city, state, phone, account_status, upi_id, payment_qr_url')
     .order('name', { ascending: true })
 
   if (error) {
@@ -550,6 +550,8 @@ export async function getBookableHospitals() {
     city: h.city,
     state: h.state,
     phone: h.phone,
+    upi_id: h.upi_id || null,
+    payment_qr_url: h.payment_qr_url || null,
     isRegistered: registered.has(h.registration_no),
     hasOngoing: ongoing.has(h.registration_no),
   }))
@@ -736,8 +738,18 @@ export async function bookMyAppointment({
     }),
   ])
 
+  // Return UPI details so the booking flow can show a payment screen.
+  const { data: hospitalUpi } = await adminClient
+    .from('hospitals')
+    .select('upi_id, payment_qr_url')
+    .eq('registration_no', hospitalId)
+    .maybeSingle()
+
   return {
     ...result,
+    amountDue,
+    upi_id: hospitalUpi?.upi_id || null,
+    payment_qr_url: hospitalUpi?.payment_qr_url || null,
     message: 'Request sent. The hospital will confirm your appointment shortly.',
   }
 }
@@ -779,6 +791,85 @@ export async function cancelMyAppointmentRequest(appointmentId) {
 
   revalidatePath('/dashboard/patient/appointments')
   return { success: true, message: 'Booking request cancelled.' }
+}
+
+/**
+ * Patient claims they've paid via UPI after booking. Optionally attaches a
+ * screenshot document id as proof. The appointment's payment_status moves to
+ * 'payment_claimed' so reception can verify it from their UPI app.
+ *
+ * Uses the admin client because the patient RLS trigger only allows status
+ * changes, not payment field changes.
+ */
+export async function claimPayment({ appointmentId, proofDocumentId = null }) {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return { success: false, error: 'Not signed in' }
+  if (!appointmentId) return { success: false, error: 'Appointment required' }
+
+  const adminClient = await createAdminClient()
+
+  // Verify the appointment belongs to this patient and is still pending.
+  const { data: appt } = await adminClient
+    .from('appointments')
+    .select('id, hospital_id, patient_id, payment_status, status')
+    .eq('id', appointmentId)
+    .maybeSingle()
+
+  if (!appt) return { success: false, error: 'Appointment not found.' }
+
+  // Check this patient owns this appointment.
+  const { data: link } = await adminClient
+    .from('patients')
+    .select('id')
+    .eq('id', appt.patient_id)
+    .eq('profile_id', user.id)
+    .maybeSingle()
+
+  if (!link) return { success: false, error: 'That appointment is not yours.' }
+
+  if (appt.payment_status === 'paid') {
+    return { success: false, error: 'This appointment is already marked as paid.' }
+  }
+
+  const now = new Date().toISOString()
+  const { error: updateError } = await adminClient
+    .from('appointments')
+    .update({
+      payment_status: 'payment_claimed',
+      payment_claimed_at: now,
+      payment_proof_document_id: proofDocumentId || null,
+      updated_at: now,
+    })
+    .eq('id', appointmentId)
+
+  if (updateError) {
+    console.error('Error claiming payment:', updateError)
+    return { success: false, error: 'Could not update payment status.' }
+  }
+
+  // Notify reception that a payment needs verification.
+  const { notify } = await import('@/actions/notifications')
+  const { data: patientProfile } = await adminClient
+    .from('profiles')
+    .select('name')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  await notify({
+    recipientRole: 'receptionist',
+    hospitalId: appt.hospital_id,
+    kind: 'appointment_requested',
+    title: 'Payment verification needed',
+    body: `${patientProfile?.name || 'A patient'} says they paid for appointment ${appointmentId}. Please verify on your UPI app.`,
+    link: '/dashboard/reception/patient-management?tab=requests',
+    entityId: appointmentId,
+  })
+
+  revalidatePath('/dashboard/patient/appointments')
+  return { success: true, message: 'Payment recorded. The hospital will verify it shortly.' }
 }
 
 /**
@@ -1538,7 +1629,7 @@ export async function searchPatients(hospitalId, query) {
       )
       .eq('hospital_id', hospitalId)
       .or(
-        `id.ilike.%${query}%,profile.name.ilike.%${query}%,profile.email.ilike.%${query}%,profile.mobile.ilike.%${query}%`
+        `id.ilike.%${query.replace(/[(),]/g, '')}%,profile.name.ilike.%${query.replace(/[(),]/g, '')}%,profile.email.ilike.%${query.replace(/[(),]/g, '')}%,profile.mobile.ilike.%${query.replace(/[(),]/g, '')}%`
       )
       .order('created_at', { ascending: false })
       .limit(10)

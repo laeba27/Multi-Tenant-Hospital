@@ -1,5 +1,32 @@
 import 'server-only'
 import jwt from 'jsonwebtoken'
+import { randomUUID } from 'crypto'
+
+const consumedResetTokens = new Map()
+const CONSUMED_CLEANUP_MS = 3600_000
+
+let cleanupTimer = null
+function startConsumedCleanup() {
+  if (cleanupTimer) return
+  cleanupTimer = setInterval(() => {
+    const now = Date.now()
+    for (const [jti, exp] of consumedResetTokens) {
+      if (now > exp) consumedResetTokens.delete(jti)
+    }
+    if (consumedResetTokens.size === 0) {
+      clearInterval(cleanupTimer)
+      cleanupTimer = null
+    }
+  }, CONSUMED_CLEANUP_MS)
+  if (cleanupTimer.unref) cleanupTimer.unref()
+}
+
+export function consumeResetToken(jti, expiresAt) {
+  if (consumedResetTokens.has(jti)) return false
+  consumedResetTokens.set(jti, expiresAt)
+  startConsumedCleanup()
+  return true
+}
 
 /**
  * Read the secret at call time, not at module load.
@@ -73,10 +100,11 @@ export function generatePasswordResetToken({ user_id, email, registration_no }) 
     email,
     registration_no,
     type: 'password_reset',
+    jti: randomUUID(),
   }
 
   return jwt.sign(payload, getJwtSecret(), {
-    expiresIn: '1h', // short-lived reset link
+    expiresIn: '1h',
     issuer: 'smile-returns',
     audience: 'password-reset',
   })
