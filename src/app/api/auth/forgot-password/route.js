@@ -1,18 +1,23 @@
 import { NextResponse, after } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendPasswordResetEmail } from '@/lib/email/send-email'
+import { rateLimit } from '@/lib/rate-limit'
 
 // nodemailer needs real TCP sockets, which the edge runtime does not have.
 export const runtime = 'nodejs'
 export const maxDuration = 30
 
-/**
- * Forgot-password (own JWT flow, NOT Supabase's email reset).
- * Accepts a registration number, looks up the on-file email, and emails a
- * short-lived JWT reset link. Always responds with a generic success so the
- * endpoint can't be used to discover which registration numbers exist.
- */
+const checkRate = rateLimit({ windowMs: 60_000, max: 5 })
+
 export async function POST(request) {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const { allowed, retryAfter } = checkRate(`forgot:${ip}`)
+  if (!allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+    )
+  }
   const generic = NextResponse.json(
     {
       success: true,

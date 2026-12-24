@@ -63,7 +63,17 @@ export async function GET(request) {
           hospital_type,
           total_beds,
           icu_beds,
-          account_status
+          account_status,
+          license_number,
+          administrator_name,
+          website,
+          emergency_services,
+          inpatient_services,
+          ambulance_services,
+          feedback_enabled,
+          logo_url,
+          upi_id,
+          payment_qr_url
         )
       `
       )

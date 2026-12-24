@@ -1,6 +1,7 @@
-import { after } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { generateHospitalId, generateUserId } from '@/lib/utils'
 import { sendHospitalRegistrationPendingEmail } from '@/lib/email/send-email'
+import { rateLimit } from '@/lib/rate-limit'
 
 // nodemailer and the Supabase admin API both need Node APIs -- the edge runtime
 // has no TCP sockets, so SMTP cannot run there at all.
@@ -9,6 +10,8 @@ export const runtime = 'nodejs'
 // Vercel defaults a function to 10s. Registration does several round trips
 // before it can answer, and the default left no headroom at all.
 export const maxDuration = 30
+
+const checkRate = rateLimit({ windowMs: 3600_000, max: 5 })
 
 // Create admin client
 function createAdminClient() {
@@ -25,6 +28,15 @@ function createAdminClient() {
 }
 
 export async function POST(request) {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const { allowed, retryAfter } = checkRate(`register:${ip}`)
+  if (!allowed) {
+    return NextResponse.json(
+      { error: 'Too many registration attempts. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+    )
+  }
+
   try {
     const body = await request.json()
 

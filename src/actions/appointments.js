@@ -412,9 +412,23 @@ export async function getDoctorAppointments(doctorId) {
  */
 export async function rescheduleAppointment({ appointmentId, newDate, newSlot }) {
   try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { success: false, error: 'Not signed in' }
+
     const adminClient = await createAdminClient()
 
-    const { error } = await adminClient
+    const { data: appointment } = await adminClient
+      .from('appointments')
+      .select('id, hospital_id')
+      .eq('id', appointmentId)
+      .maybeSingle()
+    if (!appointment) return { success: false, error: 'Appointment not found' }
+
+    const auth = await requireDeskStaff(appointment.hospital_id)
+    if (auth.error) return { success: false, error: auth.error }
+
+    const { error } = await auth.adminClient
       .from('appointments')
       .update({
         appointment_date: newDate,
@@ -434,7 +448,7 @@ export async function rescheduleAppointment({ appointmentId, newDate, newSlot })
     }
   } catch (error) {
     console.error('Error rescheduling appointment:', error)
-    throw error
+    return { success: false, error: 'Could not reschedule the appointment.' }
   }
 }
 
@@ -443,9 +457,23 @@ export async function rescheduleAppointment({ appointmentId, newDate, newSlot })
  */
 export async function deleteAppointment(appointmentId) {
   try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { success: false, error: 'Not signed in' }
+
     const adminClient = await createAdminClient()
 
-    const { error } = await adminClient
+    const { data: appointment } = await adminClient
+      .from('appointments')
+      .select('id, hospital_id')
+      .eq('id', appointmentId)
+      .maybeSingle()
+    if (!appointment) return { success: false, error: 'Appointment not found' }
+
+    const auth = await requireDeskStaff(appointment.hospital_id)
+    if (auth.error) return { success: false, error: auth.error }
+
+    const { error } = await auth.adminClient
       .from('appointments')
       .delete()
       .eq('id', appointmentId)
@@ -460,7 +488,7 @@ export async function deleteAppointment(appointmentId) {
     }
   } catch (error) {
     console.error('Error deleting appointment:', error)
-    throw error
+    return { success: false, error: 'Could not delete the appointment.' }
   }
 }
 
@@ -599,6 +627,7 @@ export async function getPendingBookingRequests(hospitalId) {
         reason,
         status,
         payment_status,
+        payment_claimed_at,
         amount_due,
         booked_by_type,
         treatment_details,
@@ -851,5 +880,76 @@ function formatApptDate(date) {
     })
   } catch {
     return date
+  }
+}
+
+/**
+ * Reception/admin verifies a patient's UPI payment claim. The appointment's
+ * payment_status moves to 'paid' and the patient is notified.
+ */
+export async function verifyPatientPayment({ appointmentId }) {
+  try {
+    const supabase = await createClient()
+
+    const { data: appointment, error: fetchError } = await supabase
+      .from('appointments')
+      .select('id, hospital_id, patient_id, payment_status, status')
+      .eq('id', appointmentId)
+      .single()
+
+    if (fetchError || !appointment) {
+      return { success: false, error: 'Appointment not found.' }
+    }
+
+    const auth = await requireDeskStaff(appointment.hospital_id)
+    if (auth.error) return { success: false, error: auth.error }
+    const { profile, adminClient } = auth
+
+    if (appointment.payment_status !== 'payment_claimed') {
+      return {
+        success: false,
+        error: `Payment is currently "${appointment.payment_status}" — nothing to verify.`,
+      }
+    }
+
+    const now = new Date().toISOString()
+    const { error: updateError } = await adminClient
+      .from('appointments')
+      .update({
+        payment_status: 'paid',
+        payment_verified_by: profile.id,
+        payment_verified_at: now,
+        updated_at: now,
+      })
+      .eq('id', appointmentId)
+
+    if (updateError) {
+      console.error('Error verifying payment:', updateError)
+      return { success: false, error: 'Could not verify the payment.' }
+    }
+
+    const { patientProfileId, patientName, hospitalName } =
+      await getAppointmentParties(adminClient, appointment)
+
+    const { notify } = await import('@/actions/notifications')
+    await notify({
+      recipientId: patientProfileId,
+      kind: 'appointment_confirmed',
+      title: 'Payment verified',
+      body: `${hospitalName} has verified your payment for appointment ${appointmentId}.`,
+      link: '/dashboard/patient/appointments',
+      entityId: appointmentId,
+    })
+
+    revalidatePath('/dashboard/hospital/patient-management')
+    revalidatePath('/dashboard/reception/patient-management')
+
+    return {
+      success: true,
+      message: `Payment verified for ${patientName}.`,
+    }
+  } catch (error) {
+    console.error('Error verifying payment:', error)
+    return { success: false, error: 'Could not verify the payment.' }
   }
 }

@@ -396,10 +396,30 @@ export async function getStaff(hospitalId) {
  * @param {boolean} isActive - The new active status
  */
 export async function updateStaffStatus(staffId, isActive) {
-    const supabaseAdmin = await createAdminClient()
-    
     try {
-        console.log(`Updating staff ${staffId} status to ${isActive ? 'active' : 'inactive'}`)
+        const supabase = await createClient()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false, error: 'Not signed in' }
+
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('role, hospital_id')
+            .eq('id', user.id)
+            .single()
+        if (!profile || profile.role !== 'hospital_admin') {
+            return { success: false, error: 'Only hospital admins can change staff status.' }
+        }
+
+        const supabaseAdmin = await createAdminClient()
+
+        const { data: staff } = await supabaseAdmin
+            .from('staff')
+            .select('hospital_id')
+            .eq('id', staffId)
+            .maybeSingle()
+        if (!staff || staff.hospital_id !== profile.hospital_id) {
+            return { success: false, error: 'Staff member not found at your hospital.' }
+        }
 
         const { error } = await supabaseAdmin
             .from('staff')
@@ -409,11 +429,10 @@ export async function updateStaffStatus(staffId, isActive) {
         if (error) throw error
 
         revalidatePath('/dashboard/hospital/staff')
-        console.log('Staff status updated successfully')
         return { success: true, error: null }
     } catch (error) {
         console.error('Update Staff Status Error:', error)
-        return { success: false, error: error.message }
+        return { success: false, error: 'Could not update staff status.' }
     }
 }
 
@@ -449,10 +468,30 @@ export async function getStaffById(staffId) {
  * @param {object} staffData - Updated staff data
  */
 export async function updateStaff(staffId, staffData) {
-    const supabaseAdmin = await createAdminClient()
-    
     try {
-        console.log('Updating staff:', staffId)
+        const supabase = await createClient()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false, error: 'Not signed in' }
+
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('role, hospital_id')
+            .eq('id', user.id)
+            .single()
+        if (!profile || profile.role !== 'hospital_admin') {
+            return { success: false, error: 'Only hospital admins can update staff.' }
+        }
+
+        const supabaseAdmin = await createAdminClient()
+
+        const { data: staff } = await supabaseAdmin
+            .from('staff')
+            .select('hospital_id')
+            .eq('id', staffId)
+            .maybeSingle()
+        if (!staff || staff.hospital_id !== profile.hospital_id) {
+            return { success: false, error: 'Staff member not found at your hospital.' }
+        }
 
         // Helper function to convert empty strings to null
         const emptyToNull = (value) => {
@@ -510,12 +549,11 @@ export async function updateStaff(staffId, staffData) {
 
         if (error) throw error
 
-        console.log('Staff updated successfully')
         revalidatePath('/dashboard/hospital/staff')
         return { success: true, error: null }
     } catch (error) {
         console.error('Update Staff Error:', error)
-        return { success: false, error: error.message }
+        return { success: false, error: 'Could not update staff member.' }
     }
 }
 
@@ -524,19 +562,32 @@ export async function updateStaff(staffId, staffData) {
  * @param {string} staffId - The staff UUID
  */
 export async function deleteStaff(staffId) {
-    const supabaseAdmin = await createAdminClient()
-    
     try {
-        console.log('Deleting staff:', staffId)
+        const supabase = await createClient()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false, error: 'Not signed in' }
 
-        // First, get the staff member to retrieve the user ID
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('role, hospital_id')
+            .eq('id', user.id)
+            .single()
+        if (!profile || profile.role !== 'hospital_admin') {
+            return { success: false, error: 'Only hospital admins can delete staff.' }
+        }
+
+        const supabaseAdmin = await createAdminClient()
+
         const { data: staffData, error: fetchError } = await supabaseAdmin
             .from('staff')
-            .select('employee_registration_no')
+            .select('employee_registration_no, hospital_id')
             .eq('id', staffId)
             .single()
 
-        if (fetchError) throw new Error(`Fetch Error: ${fetchError.message}`)
+        if (fetchError) return { success: false, error: 'Staff member not found.' }
+        if (staffData.hospital_id !== profile.hospital_id) {
+            return { success: false, error: 'Staff member not found at your hospital.' }
+        }
 
         // Delete staff record
         const { error: deleteError } = await supabaseAdmin
@@ -546,7 +597,6 @@ export async function deleteStaff(staffId) {
 
         if (deleteError) throw new Error(`Delete Error: ${deleteError.message}`)
 
-        console.log('Staff deleted successfully')
         revalidatePath('/dashboard/hospital/staff')
         return { success: true, error: null }
     } catch (error) {

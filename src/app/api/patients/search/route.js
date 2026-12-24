@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server'
 import { searchPatients } from '@/actions/patients'
-import { createAdminClient } from '@/lib/supabase/server'
+import { createClient } from '@/lib/supabase/server'
 
 export async function GET(request) {
   try {
-    const supabase = await createUserServiceClient()
+    const supabase = await createClient()
     const {
       data: { user },
     } = await supabase.auth.getUser()
@@ -41,7 +41,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('Search patients error:', error)
     return NextResponse.json(
-      { error: error.message || 'Failed to search patients' },
+      { error: 'Failed to search patients' },
       { status: 500 }
     )
   }

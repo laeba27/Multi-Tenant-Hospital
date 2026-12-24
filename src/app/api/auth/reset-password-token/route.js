@@ -1,13 +1,19 @@
 import { NextResponse } from 'next/server'
 import { verifyPasswordResetToken } from '@/lib/utils/jwt'
 import { createAdminClient } from '@/lib/supabase/server'
+import { rateLimit } from '@/lib/rate-limit'
 
-/**
- * Complete a password reset using the emailed JWT link.
- * Mirrors the staff-invite mechanism: verify the token, then set the new
- * password via the admin client. No Supabase email reset is involved.
- */
+const checkRate = rateLimit({ windowMs: 60_000, max: 5 })
+
 export async function POST(request) {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const { allowed, retryAfter } = checkRate(`resettoken:${ip}`)
+  if (!allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+    )
+  }
   try {
     const { token, password } = await request.json()
 
@@ -54,7 +60,7 @@ export async function POST(request) {
     if (updateError) {
       console.error('[ResetPasswordToken] update error:', updateError)
       return NextResponse.json(
-        { error: updateError.message || 'Failed to update password' },
+        { error: 'Failed to update password' },
         { status: 400 }
       )
     }

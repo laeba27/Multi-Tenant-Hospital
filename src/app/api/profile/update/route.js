@@ -19,27 +19,28 @@ export async function PATCH(request) {
 
     const { type, profileData, hospitalData } = body
 
-    // Update profile
+    // Update profile — only whitelisted fields to prevent privilege escalation.
     if (type === 'profile' || type === 'both') {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({
-          ...profileData,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id)
+      const allowedProfile = {}
+      for (const key of ['name', 'mobile', 'status']) {
+        if (profileData?.[key] !== undefined) allowedProfile[key] = profileData[key]
+      }
 
-      if (profileError) {
-        throw profileError
+      if (Object.keys(allowedProfile).length > 0) {
+        const { error: profileError } = await supabase
+          .from('profiles')
+          .update({ ...allowedProfile, updated_at: new Date().toISOString() })
+          .eq('id', user.id)
+
+        if (profileError) throw profileError
       }
     }
 
-    // Update hospital (only for hospital_admin)
+    // Update hospital (only for hospital_admin) — only whitelisted fields.
     if ((type === 'hospital' || type === 'both') && hospitalData) {
-      // Check if user is hospital_admin
       const { data: profileCheck } = await supabase
         .from('profiles')
-        .select('role')
+        .select('role, hospital_id')
         .eq('id', user.id)
         .single()
 
@@ -50,34 +51,32 @@ export async function PATCH(request) {
         )
       }
 
-      // Get hospital_id from profile
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('hospital_id')
-        .eq('id', user.id)
-        .single()
-
-      if (!profile?.hospital_id) {
+      if (!profileCheck?.hospital_id) {
         return NextResponse.json(
           { error: 'Hospital not found' },
           { status: 404 }
         )
       }
 
-      const sanitizedHospitalData = { ...hospitalData }
-      // Hospital account status is controlled by super admin approval workflow.
-      delete sanitizedHospitalData.account_status
+      const ALLOWED_HOSPITAL_FIELDS = [
+        'address', 'city', 'state', 'postal_code', 'phone',
+        'administrator_name', 'hospital_type', 'website',
+        'total_beds', 'icu_beds',
+        'emergency_services', 'inpatient_services', 'ambulance_services',
+        'feedback_enabled', 'upi_id', 'payment_qr_url',
+      ]
+      const allowedHospital = {}
+      for (const key of ALLOWED_HOSPITAL_FIELDS) {
+        if (hospitalData[key] !== undefined) allowedHospital[key] = hospitalData[key]
+      }
 
-      const { error: hospitalError } = await supabase
-        .from('hospitals')
-        .update({
-          ...sanitizedHospitalData,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('registration_no', profile.hospital_id)
+      if (Object.keys(allowedHospital).length > 0) {
+        const { error: hospitalError } = await supabase
+          .from('hospitals')
+          .update({ ...allowedHospital, updated_at: new Date().toISOString() })
+          .eq('registration_no', profileCheck.hospital_id)
 
-      if (hospitalError) {
-        throw hospitalError
+        if (hospitalError) throw hospitalError
       }
     }
 
@@ -88,7 +87,7 @@ export async function PATCH(request) {
   } catch (error) {
     console.error('Update error:', error)
     return NextResponse.json(
-      { error: error.message || 'Failed to update' },
+      { error: 'Failed to update' },
       { status: 500 }
     )
   }

@@ -4,12 +4,12 @@ import {
   onboardPatient,
   updatePatient,
 } from '@/actions/patients'
-import { createAdminClient } from '@/lib/supabase/server'
+import { createClient } from '@/lib/supabase/server'
 import { ageToStore } from '@/lib/patients/age'
 
 export async function GET(request) {
   try {
-    const supabase = await createAdminClient()
+    const supabase = await createClient()
     const {
       data: { user },
     } = await supabase.auth.getUser()
@@ -18,33 +18,30 @@ export async function GET(request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const { searchParams } = new URL(request.url)
-    let hospitalId = searchParams.get('hospital_id')
+    // Always derive hospital_id from the caller's profile — never trust query params.
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('hospital_id, role')
+      .eq('id', user.id)
+      .single()
 
-    if (!hospitalId) {
-      // Get hospital_id from user's profile
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('hospital_id')
-        .eq('id', user.id)
-        .single()
-
-      if (!profile?.hospital_id) {
-        return NextResponse.json(
-          { error: 'No hospital associated with user' },
-          { status: 400 }
-        )
-      }
-
-      hospitalId = profile.hospital_id
+    if (!profile?.hospital_id) {
+      return NextResponse.json(
+        { error: 'No hospital associated with user' },
+        { status: 400 }
+      )
     }
 
-    const patients = await getHospitalPatients(hospitalId)
+    if (!['hospital_admin', 'receptionist', 'doctor', 'super_admin'].includes(profile.role)) {
+      return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+    }
+
+    const patients = await getHospitalPatients(profile.hospital_id)
     return NextResponse.json(patients)
   } catch (error) {
     console.error('Patients GET error:', error)
     return NextResponse.json(
-      { error: error.message || 'Failed to fetch patients' },
+      { error: 'Failed to fetch patients' },
       { status: 500 }
     )
   }
@@ -52,7 +49,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const supabase = await createUserServiceClient()
+    const supabase = await createClient()
     const {
       data: { user },
     } = await supabase.auth.getUser()
@@ -111,7 +108,7 @@ export async function POST(request) {
   } catch (error) {
     console.error('Patients POST error:', error)
     return NextResponse.json(
-      { error: error.message || 'Failed to register patient' },
+      { error: 'Failed to register patient' },
       { status: 500 }
     )
   }

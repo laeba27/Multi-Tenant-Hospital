@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { AppointmentCustomPrescriptionComposer } from '@/components/prescriptions/AppointmentCustomPrescriptionComposer'
 import { UploadPrescriptionPanel, RxSourceBadge } from '@/components/prescriptions/UploadedPrescription'
 import { MedicalReportsPanel } from '@/components/patients/MedicalReportsPanel'
-import { ChevronLeft, Sparkles, PenLine, Camera } from 'lucide-react'
+import { ChevronLeft, PenLine, Camera } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import Link from 'next/link'
 
@@ -86,17 +86,6 @@ export function AppointmentDetailsView({
             )}
             {hasPrescription && <RxSourceBadge source={existingSource} className="hidden sm:inline-flex" />}
           </div>
-          <Button
-            asChild
-            variant="ghost"
-            size="sm"
-            className="h-9 sm:h-8 px-2 gap-1.5 shrink-0 text-[13px] font-semibold uppercase tracking-wide text-slate-600 hover:text-slate-900"
-          >
-            <Link href={`/dashboard/doctor/ai/${appointmentId}/prescribe/ai`}>
-              <Sparkles className="h-4 w-4" />
-              AI Assist
-            </Link>
-          </Button>
         </div>
       </div>
 

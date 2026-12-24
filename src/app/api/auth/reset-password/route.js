@@ -1,13 +1,19 @@
 import { NextResponse } from 'next/server'
 import { createClient as createStatelessClient } from '@supabase/supabase-js'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
+import { rateLimit } from '@/lib/rate-limit'
 
-/**
- * Self-service password reset for a signed-in user.
- * Mirrors the staff-invite mechanism (admin updateUserById) instead of the
- * Supabase email reset flow: verify the current password, then set the new one.
- */
+const checkRate = rateLimit({ windowMs: 60_000, max: 5 })
+
 export async function POST(request) {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const { allowed, retryAfter } = checkRate(`resetpw:${ip}`)
+  if (!allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+    )
+  }
   try {
     const { currentPassword, newPassword } = await request.json()
 
@@ -67,7 +73,7 @@ export async function POST(request) {
     if (updateError) {
       console.error('[ResetPassword] update error:', updateError)
       return NextResponse.json(
-        { error: updateError.message || 'Failed to update password' },
+        { error: 'Failed to update password' },
         { status: 400 }
       )
     }
