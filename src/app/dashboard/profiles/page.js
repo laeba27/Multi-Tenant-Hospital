@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { Building2, User, Edit2, Save, X, Upload, AlertCircle, Loader } from 'lucide-react'
+import { Building2, User, Edit2, Save, X, Upload, AlertCircle, Loader, QrCode, Trash2 } from 'lucide-react'
 import { useUserDetails } from '@/hooks/use-user-details'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
@@ -30,6 +30,7 @@ export default function ProfilePage() {
   const [avatarPreview, setAvatarPreview] = useState(null)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [uploadingLogo, setUploadingLogo] = useState(false)
+  const [uploadingQr, setUploadingQr] = useState(false)
 
   const [profileData, setProfileData] = useState({
     name: '',
@@ -105,6 +106,8 @@ export default function ProfilePage() {
         feedback_enabled: hospital.feedback_enabled || false,
         account_status: hospital.account_status || 'Active',
         logo_url: hospital.logo_url || '',
+        upi_id: hospital.upi_id || '',
+        payment_qr_url: hospital.payment_qr_url || '',
       })
     }
   }, [hospital])
@@ -190,6 +193,62 @@ export default function ProfilePage() {
     }
   }
 
+  const handleQrUpload = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setUploadingQr(true)
+    try {
+      const res = await uploadFile(file, {
+        scope: 'hospital_media',
+        hospitalId: profile?.hospital_id || '',
+        documentType: 'payment_qr',
+        title: 'UPI QR Code',
+        resize: { maxSide: 600, quality: 0.9, type: 'image/webp' },
+      })
+      if (!res.success) {
+        toast.error(res.error || 'Could not upload the QR code')
+        return
+      }
+      const qrUrl = `/api/hospital-qr/${encodeURIComponent(profile?.hospital_id)}?v=${res.document.id}`
+      setHospitalData((prev) => ({ ...prev, payment_qr_url: qrUrl }))
+
+      const response = await fetch('/api/profile/update', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'hospital',
+          hospitalData: { payment_qr_url: qrUrl },
+        }),
+      })
+      if (!response.ok) toast.error('QR code uploaded but could not save the URL')
+      else toast.success('Payment QR code updated')
+    } catch (error) {
+      console.error(error)
+      toast.error('Could not upload the QR code')
+    } finally {
+      setUploadingQr(false)
+    }
+  }
+
+  const handleRemoveQr = async () => {
+    try {
+      setHospitalData((prev) => ({ ...prev, payment_qr_url: '' }))
+      await fetch('/api/profile/update', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'hospital',
+          hospitalData: { payment_qr_url: null },
+        }),
+      })
+      toast.success('QR code removed')
+    } catch {
+      toast.error('Could not remove the QR code')
+    }
+  }
+
   const handleSave = async () => {
     try {
       setIsSaving(true)
@@ -222,7 +281,8 @@ export default function ProfilePage() {
           inpatient_services: hospitalData.inpatient_services,
           ambulance_services: hospitalData.ambulance_services,
           feedback_enabled: hospitalData.feedback_enabled,
-          // logo_url is deliberately absent: the logo upload saves it.
+          upi_id: hospitalData.upi_id?.trim() || null,
+          // logo_url and payment_qr_url are deliberately absent: uploads save them.
         }
       }
 
@@ -698,6 +758,64 @@ export default function ProfilePage() {
                     </div>
                   </Section>
                 </div>
+
+                <div className="mt-8 border-t border-slate-200 pt-8">
+                  <Section title="Online payment (UPI)">
+                    <p className="text-xs text-slate-500 mb-4">
+                      Patients who book online will see these details so they can pay you directly via UPI. No payment gateway fees.
+                    </p>
+                    <FieldGrid>
+                      <TextInput
+                        label="UPI ID (VPA)"
+                        name="upi_id"
+                        value={hospitalData.upi_id}
+                        onChange={handleHospitalChange}
+                        placeholder="e.g. hospital@upi or 9876543210@paytm"
+                        className="sm:col-span-2"
+                      />
+                    </FieldGrid>
+
+                    <div className="mt-4">
+                      <p className="mb-2 text-xs font-medium text-slate-700">Payment QR Code</p>
+                      <div className="flex flex-wrap items-start gap-4">
+                        {hospitalData.payment_qr_url ? (
+                          <div className="relative">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={hospitalData.payment_qr_url}
+                              alt="UPI QR Code"
+                              className="h-32 w-32 rounded-lg border border-slate-200 object-contain bg-white p-1"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleRemoveQr}
+                              className="absolute -right-2 -top-2 rounded-full bg-red-100 p-1 text-red-600 hover:bg-red-200"
+                              title="Remove QR code"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex h-32 w-32 items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50">
+                            <QrCode className="h-8 w-8 text-slate-300" />
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          <label
+                            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-blue hover:text-brand-blue ${uploadingQr ? 'pointer-events-none opacity-50' : ''}`}
+                          >
+                            {uploadingQr ? <Loader className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                            {uploadingQr ? 'Uploading…' : hospitalData.payment_qr_url ? 'Replace QR' : 'Upload QR'}
+                            <input type="file" accept={IMAGE_ACCEPT} className="hidden" onChange={handleQrUpload} disabled={uploadingQr} />
+                          </label>
+                          <p className="text-xs text-slate-500">
+                            Upload a screenshot of your UPI QR code. JPG, PNG or WebP.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </Section>
+                </div>
               </>
             ) : (
               <>
@@ -737,6 +855,33 @@ export default function ProfilePage() {
                       <ServiceState label="Ambulance" on={hospital?.ambulance_services} />
                       <ServiceState label="Feedback" on={hospital?.feedback_enabled} />
                     </div>
+                  </Section>
+                </div>
+
+                <div className="mt-8 border-t border-slate-200 pt-8">
+                  <Section title="Online payment (UPI)">
+                    {hospital?.upi_id || hospital?.payment_qr_url ? (
+                      <div className="flex flex-wrap items-start gap-6">
+                        {hospital.payment_qr_url && (
+                          <div>
+                            <p className="mb-1.5 text-xs font-medium text-slate-500">QR Code</p>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={hospital.payment_qr_url}
+                              alt="UPI QR Code"
+                              className="h-28 w-28 rounded-lg border border-slate-200 object-contain bg-white p-1"
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <ReadField label="UPI ID" value={hospital?.upi_id} mono />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-slate-400">
+                        Not configured. Edit your profile to add a UPI ID and QR code for patient payments.
+                      </p>
+                    )}
                   </Section>
                 </div>
               </>

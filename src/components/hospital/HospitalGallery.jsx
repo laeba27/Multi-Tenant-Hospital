@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ImagePlus, Loader2, Trash2, X, ChevronLeft, ChevronRight, Images } from 'lucide-react'
 import { toast } from 'sonner'
 import { getHospitalMedia, deleteDocument } from '@/actions/documents'
-import { uploadFile, IMAGE_ACCEPT } from '@/lib/uploads/client'
+import { uploadFile, IMAGE_ACCEPT, getScopeLimit } from '@/lib/uploads/client'
 import { cn } from '@/lib/utils'
 
 // Kept modest: storage is the R2 free tier (10 GB) shared by every hospital.
@@ -113,7 +113,7 @@ export function HospitalGallery({ hospitalId, canEdit = false, compact = false, 
             <input type="file" accept={IMAGE_ACCEPT} multiple className="hidden" onChange={onPick} disabled={Boolean(uploading)} />
           </label>
           <span className="text-xs text-slate-500">
-            {photos.length}/{MAX_PHOTOS} · JPG, PNG or WebP. Patients see these when they view your hospital.
+            {photos.length}/{MAX_PHOTOS} · JPG, PNG or WebP · max {getScopeLimit('hospital_media').label} each. Patients see these when they view your hospital.
           </span>
         </div>
       )}

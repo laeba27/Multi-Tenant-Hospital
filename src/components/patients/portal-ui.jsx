@@ -118,10 +118,15 @@ export function AppointmentRow({ a, onCancel }) {
           </p>
         )}
 
-        {unpaid && (
+        {a.payment_status === 'payment_claimed' && (
+          <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded px-2 py-1.5 mt-2">
+            Payment of {money(due)} claimed — waiting for hospital verification.
+          </p>
+        )}
+
+        {unpaid && a.payment_status !== 'payment_claimed' && (
           <p className="text-xs text-gray-600 mt-1.5">
-            <span className="font-semibold text-gray-900">{money(due)}</span> payable at the
-            reception counter. We don&apos;t take online payments yet.
+            <span className="font-semibold text-gray-900">{money(due)}</span> payable via UPI or at the reception counter.
           </p>
         )}
 

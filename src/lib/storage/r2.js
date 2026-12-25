@@ -8,7 +8,7 @@ import {
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '@/lib/uploads/limits'
+import { getScopeLimit } from '@/lib/uploads/limits'
 
 /**
  * Cloudflare R2. Speaks the S3 API, so we drive it with the AWS SDK.
@@ -57,27 +57,27 @@ function client() {
 /** What each surface is allowed to receive, and how big (see lib/uploads/limits). */
 export const UPLOAD_RULES = {
   avatar: {
-    maxBytes: MAX_UPLOAD_BYTES,
+    ...getScopeLimit('avatar'),
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: false,
   },
   hospital_media: {
-    maxBytes: MAX_UPLOAD_BYTES,
+    ...getScopeLimit('hospital_media'),
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: true,
   },
   notice_media: {
-    maxBytes: MAX_UPLOAD_BYTES,
+    ...getScopeLimit('notice_media'),
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     isPublic: true,
   },
   prescription: {
-    maxBytes: MAX_UPLOAD_BYTES,
+    ...getScopeLimit('prescription'),
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
     isPublic: false,
   },
   medical_report: {
-    maxBytes: MAX_UPLOAD_BYTES,
+    ...getScopeLimit('medical_report'),
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
     isPublic: false,
   },
@@ -103,8 +103,8 @@ export function validateUpload(scope, { mimeType, sizeBytes }) {
       ok: false,
       error:
         mimeType === 'application/pdf'
-          ? `That PDF is too large (maximum ${MAX_UPLOAD_LABEL}). Upload a photo of each page instead.`
-          : `That file is too large. Maximum ${MAX_UPLOAD_LABEL}.`,
+          ? `That PDF is too large (maximum ${rule.label}). Upload a photo of each page instead.`
+          : `That file is too large. Maximum ${rule.label}.`,
     }
   }
   return { ok: true, rule }

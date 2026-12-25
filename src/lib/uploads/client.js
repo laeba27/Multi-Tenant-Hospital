@@ -1,7 +1,7 @@
 'use client'
 
 import { uploadDocument } from '@/actions/documents'
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from './limits'
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, getScopeLimit } from './limits'
 
 /**
  * Browser-side upload for every surface (avatar, gallery, logo, prescriptions,
@@ -14,7 +14,7 @@ import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from './limits'
  * big PDF is not. The server checks again on the real bytes.
  */
 
-export { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL }
+export { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, getScopeLimit }
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const DOCUMENT_ACCEPT = [...IMAGE_TYPES, 'application/pdf'].join(',')
 export const IMAGE_ACCEPT = IMAGE_TYPES.join(',')
@@ -97,18 +97,23 @@ export async function resizeImage(file, { maxSide = 2000, square = false, qualit
  * The file that would actually be uploaded, or { error } if it can't be made
  * to fit. Images are shrunk; if the result is still over the limit (a very
  * detailed photo), they are shrunk once more, harder, before giving up.
+ *
+ * `scope` is optional — when provided, the per-scope limit from SCOPE_LIMITS
+ * is used instead of the global MAX_UPLOAD_BYTES.
  */
-export async function prepareUpload(file, resize = {}) {
+export async function prepareUpload(file, resize = {}, scope) {
   if (!file || file.size === 0) return { error: 'That file is empty.' }
 
+  const { maxBytes, label } = scope ? getScopeLimit(scope) : { maxBytes: MAX_UPLOAD_BYTES, label: MAX_UPLOAD_LABEL }
+
   if (!IMAGE_TYPES.includes(file.type)) {
-    if (file.type === 'application/pdf' && file.size > MAX_UPLOAD_BYTES) {
+    if (file.type === 'application/pdf' && file.size > maxBytes) {
       return {
-        error: `"${file.name}" is ${formatBytes(file.size)}; PDFs can be at most ${MAX_UPLOAD_LABEL}. Upload a photo of each page instead -- photos are compressed automatically.`,
+        error: `"${file.name}" is ${formatBytes(file.size)}; PDFs can be at most ${label}. Upload a photo of each page instead -- photos are compressed automatically.`,
       }
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      return { error: `"${file.name}" is too large. Maximum ${MAX_UPLOAD_LABEL}.` }
+    if (file.size > maxBytes) {
+      return { error: `"${file.name}" is too large. Maximum ${label}.` }
     }
     return { file }
   }
@@ -117,14 +122,14 @@ export async function prepareUpload(file, resize = {}) {
     return { error: `"${file.name}" is too large to process. Please choose a smaller photo.` }
   }
   if (resize === false) {
-    return file.size > MAX_UPLOAD_BYTES
-      ? { error: `"${file.name}" is too large. Maximum ${MAX_UPLOAD_LABEL}.` }
+    return file.size > maxBytes
+      ? { error: `"${file.name}" is too large. Maximum ${label}.` }
       : { file }
   }
 
   try {
     let out = await resizeImage(file, resize)
-    if (out.size > MAX_UPLOAD_BYTES) {
+    if (out.size > maxBytes) {
       out = await resizeImage(file, {
         ...resize,
         maxSide: Math.round((resize.maxSide || 2000) * 0.75),
@@ -132,8 +137,8 @@ export async function prepareUpload(file, resize = {}) {
         type: resize.type === 'image/png' ? 'image/webp' : resize.type,
       })
     }
-    if (out.size > MAX_UPLOAD_BYTES) {
-      return { error: `"${file.name}" is still over ${MAX_UPLOAD_LABEL} after compressing. Please choose a smaller photo.` }
+    if (out.size > maxBytes) {
+      return { error: `"${file.name}" is still over ${label} after compressing. Please choose a smaller photo.` }
     }
     return { file: out }
   } catch (error) {
@@ -150,7 +155,7 @@ export async function uploadFile(
   file,
   { scope, hospitalId, patientId, title, description, documentType, appointmentId, resize = {} } = {}
 ) {
-  const prepared = await prepareUpload(file, resize)
+  const prepared = await prepareUpload(file, resize, scope)
   if (prepared.error) return { success: false, error: prepared.error }
 
   const form = new FormData()

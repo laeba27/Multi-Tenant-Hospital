@@ -17,6 +17,7 @@ import {
 } from '@/actions/patients'
 import { getDoctorAvailableSlots } from '@/actions/appointments'
 import SlotPicker from '@/components/appointments/SlotPicker'
+import { PaymentScreen } from '@/components/appointments/PaymentScreen'
 import { getTreatments } from '@/actions/treatments'
 import { useHospitalDoctorsAndDepartments } from '@/hooks/useHospitalDoctorsAndDepartments'
 
@@ -189,6 +190,7 @@ function BookingForm({ hospital, onBack, onBooked }) {
   const [slotsReason, setSlotsReason] = useState(null)
   const [loadingSlots, setLoadingSlots] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [paymentInfo, setPaymentInfo] = useState(null) // { appointmentId, amountDue, upi_id, payment_qr_url, patientId }
 
   // Optional "complete your details" section.
   const [profile, setProfile] = useState(null)
@@ -320,7 +322,36 @@ function BookingForm({ hospital, onBack, onBooked }) {
       return
     }
     toast.success('Appointment booked.')
+
+    // If the hospital has UPI configured and there's an amount due, show the
+    // payment screen instead of navigating away immediately.
+    if ((res.upi_id || res.payment_qr_url) && res.amountDue > 0) {
+      setPaymentInfo({
+        appointmentId: res.appointment?.id,
+        amountDue: res.amountDue,
+        upi_id: res.upi_id,
+        payment_qr_url: res.payment_qr_url,
+        patientId: res.appointment?.patient_id,
+      })
+      return
+    }
+
     onBooked?.()
+  }
+
+  if (paymentInfo) {
+    return (
+      <PaymentScreen
+        appointmentId={paymentInfo.appointmentId}
+        hospitalName={hospital.name}
+        amountDue={paymentInfo.amountDue}
+        upiId={paymentInfo.upi_id}
+        paymentQrUrl={paymentInfo.payment_qr_url}
+        hospitalId={hospitalId}
+        patientId={paymentInfo.patientId}
+        onDone={onBooked}
+      />
+    )
   }
 
   return (

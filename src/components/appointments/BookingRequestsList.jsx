@@ -5,6 +5,7 @@ import {
   getPendingBookingRequests,
   confirmPatientAppointment,
   rejectPatientAppointment,
+  verifyPatientPayment,
 } from '@/actions/appointments'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -35,7 +36,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { toast } from 'sonner'
-import { Calendar, Clock, User, Stethoscope, Inbox, CheckCircle2, XCircle } from 'lucide-react'
+import { Calendar, Clock, User, Stethoscope, Inbox, CheckCircle2, XCircle, BadgeCheck } from 'lucide-react'
 import { HelpHint } from '@/components/ui/help-hint'
 
 const fmtDate = (d) =>
@@ -256,12 +257,37 @@ export function BookingRequestsList({ hospitalId, onChange }) {
                         </TableCell>
 
                         <TableCell className="hidden sm:table-cell">
-                          <Badge className="bg-red-100 text-red-800">Unpaid</Badge>
+                          {req.payment_status === 'payment_claimed' ? (
+                            <Badge className="bg-amber-100 text-amber-800">Claimed</Badge>
+                          ) : req.payment_status === 'paid' ? (
+                            <Badge className="bg-emerald-100 text-emerald-800">Paid</Badge>
+                          ) : (
+                            <Badge className="bg-red-100 text-red-800">Unpaid</Badge>
+                          )}
                           <div className="text-xs text-gray-600 mt-1">{money(req.amount_due)}</div>
                         </TableCell>
 
                         <TableCell>
                           <div className="flex flex-col gap-1.5 sm:flex-row sm:gap-2 sm:justify-end">
+                            {req.payment_status === 'payment_claimed' && (
+                              <Button
+                                size="sm"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={async () => {
+                                  const res = await verifyPatientPayment({ appointmentId: req.id })
+                                  if (res.success) {
+                                    toast.success(res.message)
+                                    await load()
+                                    onChange?.()
+                                  } else {
+                                    toast.error(res.error)
+                                  }
+                                }}
+                              >
+                                <BadgeCheck className="h-4 w-4" />
+                                <span className="hidden sm:inline">Verify Pay</span>
+                              </Button>
+                            )}
                             <Button size="sm" onClick={() => openConfirm(req)}>
                               <span className="sm:hidden">Review</span>
                               <span className="hidden sm:inline">View &amp; Approve</span>
@@ -337,6 +363,18 @@ export function BookingRequestsList({ hospitalId, onChange }) {
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+
+              {selected.payment_status === 'payment_claimed' && (
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+                  <BadgeCheck className="h-5 w-5 text-emerald-600 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium text-emerald-900">Patient claims they&apos;ve paid via UPI</p>
+                    <p className="text-xs text-emerald-700 mt-0.5">
+                      Check your hospital&apos;s UPI app to verify the payment before approving.
+                    </p>
+                  </div>
                 </div>
               )}
 
