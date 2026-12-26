@@ -33,11 +33,20 @@ export default function SignInPage() {
   })
 
   useEffect(() => {
-    if (hasShownStatusToast.current) return
-
     if (typeof window === 'undefined') return
 
-    const reason = new URLSearchParams(window.location.search).get('reason')
+    const params = new URLSearchParams(window.location.search)
+
+    if (params.has('password') || params.has('registrationNo')) {
+      params.delete('password')
+      params.delete('registrationNo')
+      const clean = params.toString()
+      window.history.replaceState({}, '', window.location.pathname + (clean ? `?${clean}` : ''))
+    }
+
+    if (hasShownStatusToast.current) return
+
+    const reason = params.get('reason')
     if (reason === 'pending-approval') {
       toast.error('Your hospital account is pending approval. Please wait for super admin approval.')
       hasShownStatusToast.current = true
@@ -51,34 +60,22 @@ export default function SignInPage() {
   const onSubmit = async (data) => {
     setIsLoading(true)
     try {
-      const supabase = createClient()
+      // Step 1: Look up registration number via API (bypasses RLS)
+      const lookupRes = await fetch('/api/auth/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ registrationNo: data.registrationNo }),
+      })
+      const profileData = await lookupRes.json()
 
-      // Step 1: Get user by registration_no from profiles table
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select(`
-          id,
-          role,
-          email,
-          status,
-          access_granted,
-          hospital_id,
-          hospitals:hospital_id(
-            account_status,
-            name
-          )
-        `)
-        .eq('registration_no', data.registrationNo)
-        .single()
-
-      if (profileError || !profileData) {
-        toast.error('Registration number not found')
+      if (!lookupRes.ok) {
+        toast.error(profileData.error || 'Registration number not found')
         setIsLoading(false)
         return
       }
 
       const profileStatus = (profileData.status || '').toLowerCase()
-      const hospitalStatus = (profileData.hospitals?.account_status || '').toLowerCase()
+      const hospitalStatus = (profileData.hospital_status || '').toLowerCase()
 
       if (profileData.role === 'hospital_admin') {
         if (profileData.access_granted !== true) {
@@ -88,7 +85,7 @@ export default function SignInPage() {
         }
 
         if (hospitalStatus && !['active', 'approved'].includes(hospitalStatus)) {
-          toast.error(`Hospital account status is ${profileData.hospitals?.account_status || 'not active'}. Contact super admin.`)
+          toast.error(`Hospital account status is ${profileData.hospital_status || 'not active'}. Contact super admin.`)
           setIsLoading(false)
           return
         }
@@ -101,6 +98,7 @@ export default function SignInPage() {
       }
 
       // Step 2: Sign in with email and password
+      const supabase = createClient()
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: profileData.email,
         password: data.password,
@@ -113,7 +111,7 @@ export default function SignInPage() {
       }
 
       toast.success('Signed in successfully!')
-      
+
       // Step 3: Redirect to dashboard based on role
       const dashboardRoutes = {
         hospital_admin: '/dashboard/hospital',
@@ -125,7 +123,10 @@ export default function SignInPage() {
       }
 
       const redirectPath = dashboardRoutes[profileData.role] || '/dashboard'
-      router.push(redirectPath)
+      // Full page navigation so the middleware sees the fresh session cookie.
+      // router.push() is a client-side transition that can race ahead of
+      // the cookie being flushed, causing the middleware to see no session.
+      window.location.href = redirectPath
     } catch (error) {
       toast.error('An error occurred. Please try again.')
       console.error(error)
@@ -152,6 +153,8 @@ export default function SignInPage() {
     >
       <form
         onSubmit={handleSubmit(onSubmit)}
+        method="post"
+        autoComplete="off"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-5"
       >
         <div>
@@ -162,6 +165,7 @@ export default function SignInPage() {
             {...register('registrationNo')}
             placeholder="HOSP00001"
             disabled={isLoading}
+            autoComplete="username"
             className={inputClass}
           />
           {errors.registrationNo ? (
@@ -192,6 +196,7 @@ export default function SignInPage() {
               type={showPassword ? 'text' : 'password'}
               placeholder="••••••••"
               disabled={isLoading}
+              autoComplete="current-password"
               className={`${inputClass} pr-10`}
             />
             <button

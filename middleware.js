@@ -61,7 +61,14 @@ export async function middleware(request) {
 
   if (user && (pathname.startsWith('/dashboard') || pathname.startsWith('/auth/'))) {
     try {
-      const { data: profileData } = await supabase
+      const { createClient: createSB } = await import('@supabase/supabase-js')
+      const adminClient = createSB(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY,
+        { auth: { persistSession: false, autoRefreshToken: false } }
+      )
+
+      const { data: profileData } = await adminClient
         .from('profiles')
         .select(
           `
